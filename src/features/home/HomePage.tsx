@@ -1,76 +1,160 @@
-import { ArrowUpRight, Clock3, Disc3, Headphones } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Clock3, Disc3, Headphones, Music2, PlayCircle } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
 import { SectionHeading } from '../../components/common/SectionHeading';
-import { getGreeting } from '../../utils/greeting';
+import type { Album, Artist, Playlist, Track } from '../../types/music';
 import './home.css';
 
-export function HomePage() {
+interface HomePageProps {
+  tracks?: readonly Track[];
+  albums?: readonly Album[];
+  artists?: readonly Artist[];
+  playlists?: readonly Playlist[];
+}
+
+function artistLabel(track: Track, artistsById: Map<string, Artist>) {
+  const names = track.artistIds
+    .map((id) => artistsById.get(id)?.name)
+    .filter((name): name is string => Boolean(name));
+  return names.length > 0 ? names.join(', ') : 'Unknown artist';
+}
+
+function addedDate(value?: string) {
+  if (!value) return 'Date unavailable';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? 'Date unavailable'
+    : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function Artwork({ track, size = 'regular' }: { track: Track; size?: 'regular' | 'large' }) {
+  return track.artworkUri ? (
+    <img
+      className={'track-artwork track-artwork--' + size}
+      src={track.artworkUri}
+      alt=""
+      loading="lazy"
+    />
+  ) : (
+    <div className={'track-artwork track-artwork--placeholder track-artwork--' + size} aria-hidden="true">
+      <Disc3 size={size === 'large' ? 27 : 20} strokeWidth={1.35} />
+    </div>
+  );
+}
+
+export function HomePage({
+  tracks = [],
+  albums = [],
+  artists = [],
+  playlists = [],
+}: HomePageProps) {
+  const artistsById = new Map(artists.map((artist) => [artist.id, artist]));
+  const recentlyPlayed = [...tracks]
+    .filter((track) => Boolean(track.lastPlayedAt))
+    .sort((a, b) => Date.parse(b.lastPlayedAt ?? '') - Date.parse(a.lastPlayedAt ?? ''))
+    .slice(0, 12);
+  const mostPlayed = [...tracks]
+    .filter((track) => (track.playCount ?? 0) > 0)
+    .sort((a, b) => (b.playCount ?? 0) - (a.playCount ?? 0))
+    .slice(0, 5);
+  const recentlyAdded = [...tracks]
+    .filter((track) => Boolean(track.addedAt))
+    .sort((a, b) => Date.parse(b.addedAt ?? '') - Date.parse(a.addedAt ?? ''))
+    .slice(0, 5);
+
+  const stats = [
+    { label: 'Songs', value: tracks.length, icon: Music2 },
+    { label: 'Albums', value: albums.length, icon: Disc3 },
+    { label: 'Artists', value: artists.length, icon: Headphones },
+    { label: 'Playlists', value: playlists.length, icon: PlayCircle },
+  ];
+
   return (
     <div className="page page-enter home-page">
-      <div className="home-intro">
-        <p className="eyebrow">A SPACE FOR WHAT YOU LOVE</p>
-        <p className="home-greeting">{getGreeting()}.</p>
-      </div>
-
-      <section className="home-hero" aria-labelledby="home-title">
-        <div className="home-hero__copy">
-          <p className="hero-index">01 / YOUR COLLECTION</p>
-          <h1 id="home-title">
-            Music,
-            <br />
-            <span>on your terms.</span>
-          </h1>
-          <p className="home-hero__description">
-            A quieter place for the music you keep close. No feeds, no noise,
-            just your own collection.
-          </p>
-          <Link className="text-link" to="/library">
-            Explore your library
-            <ArrowUpRight size={16} strokeWidth={1.8} aria-hidden="true" />
-          </Link>
-        </div>
-
-        <div className="hero-art" aria-hidden="true">
-          <div className="hero-art__orbit hero-art__orbit--outer" />
-          <div className="hero-art__orbit hero-art__orbit--middle" />
-          <div className="hero-art__orbit hero-art__orbit--inner" />
-          <div className="hero-art__core">
-            <Disc3 size={34} strokeWidth={1.05} />
+      <section className="library-overview" aria-label="Library overview">
+        {stats.map(({ label, value, icon: Icon }) => (
+          <div className="overview-stat" key={label}>
+            <Icon size={16} strokeWidth={1.55} aria-hidden="true" />
+            <strong>{value}</strong>
+            <span>{label}</span>
           </div>
-          <span className="hero-art__marker hero-art__marker--one" />
-          <span className="hero-art__marker hero-art__marker--two" />
-          <span className="hero-art__caption">LOCAL / PERSONAL / YOURS</span>
-        </div>
+        ))}
       </section>
 
-      <section className="home-section" aria-labelledby="recently-played-title">
-        <SectionHeading
-          id="recently-played-title"
-          eyebrow="YOUR LISTENING"
-          title="Recently played"
-          meta="HISTORY"
-        />
-        <EmptyState
-          icon={Headphones}
-          title="Your listening starts here"
-          description="Played music will find its place here when playback is added."
-        />
+      <section className="home-section home-section--recent" aria-labelledby="recently-played-title">
+        <SectionHeading id="recently-played-title" eyebrow="YOUR LISTENING" title="Recently played" />
+        {recentlyPlayed.length > 0 ? (
+          <div className="recent-carousel" aria-label="Recently played tracks">
+            {recentlyPlayed.map((track) => (
+              <article className="recent-card" key={track.id}>
+                <Artwork track={track} size="large" />
+                <h3>{track.title}</h3>
+                <p>{artistLabel(track, artistsById)}</p>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={Headphones}
+            title="Your listening starts here."
+            description="Tracks will appear here after you start listening."
+            variant="artwork"
+          />
+        )}
+      </section>
+
+      <section className="home-section" aria-labelledby="most-played-title">
+        <SectionHeading id="most-played-title" eyebrow="YOUR ROTATION" title="Most played" />
+        {mostPlayed.length > 0 ? (
+          <div className="track-list">
+            {mostPlayed.map((track, index) => (
+              <article className="track-row" key={track.id}>
+                <span className="track-row__rank">{String(index + 1).padStart(2, '0')}</span>
+                <Artwork track={track} />
+                <div className="track-row__details">
+                  <h3>{track.title}</h3>
+                  <p>{artistLabel(track, artistsById)}</p>
+                </div>
+                <span className="track-row__plays">
+                  <strong>{track.playCount}</strong>
+                  <small>{track.playCount === 1 ? 'play' : 'plays'}</small>
+                </span>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={PlayCircle}
+            title="Your favourites will find their rhythm."
+            description="Play counts will appear here when listening history is available."
+          />
+        )}
       </section>
 
       <section className="home-section home-section--last" aria-labelledby="recently-added-title">
-        <SectionHeading
-          id="recently-added-title"
-          eyebrow="FRESHLY FOUND"
-          title="Recently added"
-          meta="COLLECTION"
-        />
-        <EmptyState
-          icon={Clock3}
-          title="Nothing new just yet"
-          description="New music from your local collection will appear here once library access is implemented."
-          variant="artwork"
-        />
+        <SectionHeading id="recently-added-title" eyebrow="NEW IN YOUR LIBRARY" title="Recently added" />
+        {recentlyAdded.length > 0 ? (
+          <div className="track-list">
+            {recentlyAdded.map((track) => (
+              <article className="track-row track-row--added" key={track.id}>
+                <Artwork track={track} />
+                <div className="track-row__details">
+                  <h3>{track.title}</h3>
+                  <p>{artistLabel(track, artistsById)}</p>
+                </div>
+                <time className="track-row__date" dateTime={track.addedAt}>
+                  {addedDate(track.addedAt)}
+                </time>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={Clock3}
+            title="No new music yet."
+            description="Newly imported tracks will appear here."
+            variant="artwork"
+          />
+        )}
       </section>
     </div>
   );

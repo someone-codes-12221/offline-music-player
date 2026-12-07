@@ -11,6 +11,8 @@ export interface Track {
   artworkUri?: string;
   addedAt?: string;
   lastPlayedAt?: string;
+  /** Number of completed plays recorded locally, when available. */
+  playCount?: number;
 }
 
 export interface Album {
