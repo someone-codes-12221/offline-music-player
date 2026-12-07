@@ -11,7 +11,7 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: /music, on your terms/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /music,on your terms/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Recently played' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Recently added' })).toBeInTheDocument();
     expect(screen.queryByText(/demo artist|sample track/i)).not.toBeInTheDocument();
