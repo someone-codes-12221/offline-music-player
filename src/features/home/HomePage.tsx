@@ -1,7 +1,10 @@
+import { useEffect, useState } from 'react';
 import { Clock3, Disc3, Headphones, Music2, PlayCircle } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
 import { SectionHeading } from '../../components/common/SectionHeading';
 import type { Album, Artist, Playlist, Track } from '../../types/music';
+import type { LibrarySnapshot } from '../../types/library';
+import { getArtwork, loadLibrarySnapshot } from '../../services/library/database';
 import './home.css';
 
 interface HomePageProps {
@@ -27,13 +30,33 @@ function addedDate(value?: string) {
 }
 
 function Artwork({ track, size = 'regular' }: { track: Track; size?: 'regular' | 'large' }) {
-  return track.artworkUri ? (
-    <img
-      className={'track-artwork track-artwork--' + size}
-      src={track.artworkUri}
-      alt=""
-      loading="lazy"
-    />
+  const [loadedArtwork, setLoadedArtwork] = useState<{ id: string; url: string }>();
+  const artworkId = (track as Track & { artworkId?: string }).artworkId;
+
+  useEffect(() => {
+    let url: string | undefined;
+    let cancelled = false;
+    if (artworkId) {
+      void getArtwork(artworkId).then((record) => {
+        if (record && !cancelled) {
+          url = URL.createObjectURL(record.blob);
+          setLoadedArtwork({ id: artworkId, url });
+        }
+      }).catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [artworkId]);
+
+  const objectUrl = loadedArtwork && loadedArtwork.id === artworkId ? loadedArtwork.url : undefined;
+
+  if (track.artworkUri) {
+    return <img className={'track-artwork track-artwork--' + size} src={track.artworkUri} alt="" loading="lazy" />;
+  }
+  return objectUrl ? (
+    <img className={'track-artwork track-artwork--' + size} src={objectUrl} alt="" loading="lazy" decoding="async" />
   ) : (
     <div className={'track-artwork track-artwork--placeholder track-artwork--' + size} aria-hidden="true">
       <Disc3 size={size === 'large' ? 27 : 20} strokeWidth={1.35} />
@@ -47,25 +70,38 @@ export function HomePage({
   artists = [],
   playlists = [],
 }: HomePageProps) {
-  const artistsById = new Map(artists.map((artist) => [artist.id, artist]));
-  const recentlyPlayed = [...tracks]
+  const [localLibrary, setLocalLibrary] = useState<LibrarySnapshot>();
+  useEffect(() => {
+    let active = true;
+    void loadLibrarySnapshot().then((snapshot) => {
+      if (active) setLocalLibrary(snapshot);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const libraryTracks = tracks.length ? tracks : localLibrary?.tracks ?? [];
+  const libraryAlbums = albums.length ? albums : localLibrary?.albums ?? [];
+  const libraryArtists = artists.length ? artists : localLibrary?.artists ?? [];
+  const libraryPlaylists = playlists;
+  const artistsById = new Map(libraryArtists.map((artist) => [artist.id, artist]));
+  const recentlyPlayed = [...libraryTracks]
     .filter((track) => Boolean(track.lastPlayedAt))
     .sort((a, b) => Date.parse(b.lastPlayedAt ?? '') - Date.parse(a.lastPlayedAt ?? ''))
     .slice(0, 12);
-  const mostPlayed = [...tracks]
+  const mostPlayed = [...libraryTracks]
     .filter((track) => (track.playCount ?? 0) > 0)
     .sort((a, b) => (b.playCount ?? 0) - (a.playCount ?? 0))
     .slice(0, 5);
-  const recentlyAdded = [...tracks]
+  const recentlyAdded = [...libraryTracks]
     .filter((track) => Boolean(track.addedAt))
     .sort((a, b) => Date.parse(b.addedAt ?? '') - Date.parse(a.addedAt ?? ''))
     .slice(0, 5);
 
   const stats = [
-    { label: 'Songs', value: tracks.length, icon: Music2 },
-    { label: 'Albums', value: albums.length, icon: Disc3 },
-    { label: 'Artists', value: artists.length, icon: Headphones },
-    { label: 'Playlists', value: playlists.length, icon: PlayCircle },
+    { label: 'Songs', value: libraryTracks.length, icon: Music2 },
+    { label: 'Albums', value: libraryAlbums.length, icon: Disc3 },
+    { label: 'Artists', value: libraryArtists.length, icon: Headphones },
+    { label: 'Playlists', value: libraryPlaylists.length, icon: PlayCircle },
   ];
 
   return (

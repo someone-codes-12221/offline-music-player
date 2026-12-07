@@ -1,8 +1,32 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import { deleteDB } from 'idb';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { LibraryTrack } from '../../types/library';
+import { openLibraryDatabase, rebuildCollections, resetDatabaseConnectionForTests, saveTrack } from '../../services/library/database';
 import type { Track } from '../../types/music';
 import { HomePage } from './HomePage';
+
+const storedTrack: LibraryTrack = {
+  id: 'home-track',
+  uri: 'local-library://home-track',
+  title: 'Quiet Orbit',
+  artistIds: [],
+  fingerprint: 'quiet-orbit',
+  fileName: 'quiet-orbit.wav',
+  artist: 'North Window',
+  album: 'Night Studies',
+  format: 'wav',
+  fileSize: 2048,
+  isFavourite: false,
+  addedAt: '2026-04-01T00:00:00.000Z',
+};
+
+beforeEach(async () => {
+  await resetDatabaseConnectionForTests();
+  await deleteDB('local-audio-library');
+  await openLibraryDatabase();
+});
 
 describe('HomePage', () => {
   it('renders a music dashboard with honest zero counts and empty states', () => {
@@ -35,5 +59,17 @@ describe('HomePage', () => {
     expect(screen.getAllByText('First track')).toHaveLength(3);
     expect(screen.getByText('8')).toBeInTheDocument();
     expect(screen.queryByText('Your listening starts here.')).not.toBeInTheDocument();
+  });
+
+  it('loads counts and recently added tracks from the persisted local library', async () => {
+    await saveTrack(storedTrack);
+    await rebuildCollections();
+    const { container } = render(<MemoryRouter><HomePage /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(Array.from(container.querySelectorAll('.overview-stat strong')).map((element) => element.textContent)).toEqual(['1', '1', '1', '0']);
+      expect(screen.getByText('Quiet Orbit')).toBeInTheDocument();
+    });
+    expect(screen.getByText('North Window')).toBeInTheDocument();
   });
 });
