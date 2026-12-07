@@ -45,7 +45,7 @@
 └── vite.config.ts
 ~~~
 
-Feature-specific UI and styles live together. Shared layout and generic presentational components live outside feature folders. The app router composes the feature pages and shell; feature pages do not own platform or playback logic.
+Feature-specific UI and styles live together. Shared layout and generic presentational components live outside feature folders. The Home dashboard accepts typed track, album, artist, and playlist collections; its counts and recent/most-played sections are derived from those inputs. Track play counts are optional local metadata, so absent history never becomes fabricated content. The app router composes the feature pages and shell; feature pages do not own platform or playback logic.
 
 ## Application flow
 
