@@ -93,7 +93,6 @@ export class WebPlaybackService implements PlaybackService {
   private positionsByTrack: Record<string, number> = {};
   private originalQueueIds: string[] = [];
   private sourceRequestId = 0;
-  private originalQueueIds: string[] = [];
   private historySession: ActiveHistorySession | null = null;
   private pendingResumeMs = 0;
   private lastPersistAt = 0;
