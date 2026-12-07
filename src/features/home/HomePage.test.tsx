@@ -30,8 +30,8 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getAllByText('An Artist')).toHaveLength(2);
+    expect(screen.getAllByText('2')).toHaveLength(2);
+    expect(screen.getAllByText('An Artist')).toHaveLength(6);
     expect(screen.getByText('First track')).toBeInTheDocument();
     expect(screen.getByText('8')).toBeInTheDocument();
     expect(screen.queryByText('Your listening starts here.')).not.toBeInTheDocument();
