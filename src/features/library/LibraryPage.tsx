@@ -473,7 +473,9 @@ export function LibraryPage() {
                   {snapshot?.albums.some((album) => album.isFavourite) ? <><h3>ALBUMS</h3><div className="library-collection-grid">{snapshot.albums.filter((album) => album.isFavourite).slice(0, listLimit).map(renderAlbum)}</div></> : null}
                   {snapshot?.artists.some((artist) => artist.isFavourite) ? <><h3>ARTISTS</h3><div className="library-collection-grid">{snapshot.artists.filter((artist) => artist.isFavourite).slice(0, listLimit).map(renderArtist)}</div></> : null}
                 </div>
-              ) : <EmptyState icon={Heart} title="Nothing saved yet" description="Favourite songs, albums or artists to gather them here." />}
+              ) : (
+                <EmptyState icon={Heart} title="Nothing saved yet" description="Favourite songs, albums or artists to gather them here." />
+              )
             ) : null}
           </section>
         </>
