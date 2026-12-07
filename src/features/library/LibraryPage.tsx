@@ -185,7 +185,7 @@ export function LibraryPage() {
     }
 
     if (mode === 'new-folder') {
-      const folderName = files[0].webkitRelativePath?.split('/')[0] || 'Selected music folder';
+      const folderName = files[0]?.webkitRelativePath?.split('/')[0] || 'Selected music folder';
       const folder = await createFolderRecord(folderName, 'reselect');
       await requestPersistentStorage();
       await runOperation((progress) => scanReselectedFolder(folder.id, files, progress), 'Folder import complete. This browser will ask you to reselect it for future refreshes.');

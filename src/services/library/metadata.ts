@@ -24,12 +24,12 @@ export async function extractAudioMetadata(file: File): Promise<MetadataResult> 
 
   return {
     title: common.title?.trim() || filenameTitle(file.name),
-    artist: common.artist?.trim() || common.albumartist?.trim() || 'Unknown Artist',
+    artist: common.artist?.trim() || common.albumArtist?.trim() || 'Unknown Artist',
     album: common.album?.trim() || 'Unknown Album',
     albumArtist: common.albumartist?.trim() || undefined,
-    trackNumber: common.track.no ?? undefined,
-    discNumber: common.disk.no ?? undefined,
-    genre: common.genre?.filter(Boolean).join(', ') || undefined,
+    trackNumber: common.trackNumber ?? undefined,
+    discNumber: common.discNumber ?? undefined,
+    genre: common.genres?.filter(Boolean).join(', ') || undefined,
     year: common.year ?? undefined,
     durationMs: Number.isFinite(formatInfo.duration) ? Math.round((formatInfo.duration ?? 0) * 1000) : undefined,
     bitrate: Number.isFinite(formatInfo.bitrate) ? Math.round(formatInfo.bitrate ?? 0) : undefined,

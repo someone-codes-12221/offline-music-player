@@ -31,7 +31,7 @@ function addedDate(value?: string) {
 
 function Artwork({ track, size = 'regular' }: { track: Track; size?: 'regular' | 'large' }) {
   const [objectUrl, setObjectUrl] = useState<string>();
-  const artworkId = 'artworkId' in track ? track.artworkId : undefined;
+  const artworkId = (track as Track & { artworkId?: string }).artworkId;
 
   useEffect(() => {
     let url: string | undefined;
