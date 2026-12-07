@@ -28,7 +28,7 @@ export function Artwork({ artworkId, alt, className = '' }: ArtworkProps) {
     };
   }, [artworkId]);
 
-  const url = loadedArtwork?.id === artworkId ? loadedArtwork.url : undefined;
+  const url = loadedArtwork && loadedArtwork.id === artworkId ? loadedArtwork.url : undefined;
 
   return (
     <span className={'library-artwork ' + className} aria-label={alt} role="img">

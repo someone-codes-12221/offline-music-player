@@ -50,7 +50,7 @@ function Artwork({ track, size = 'regular' }: { track: Track; size?: 'regular' |
     };
   }, [artworkId]);
 
-  const objectUrl = loadedArtwork?.id === artworkId ? loadedArtwork.url : undefined;
+  const objectUrl = loadedArtwork && loadedArtwork.id === artworkId ? loadedArtwork.url : undefined;
 
   if (track.artworkUri) {
     return <img className={'track-artwork track-artwork--' + size} src={track.artworkUri} alt="" loading="lazy" />;

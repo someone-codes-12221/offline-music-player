@@ -468,12 +468,12 @@ export function LibraryPage() {
             ) : null}
 
             {activeSection === 'albums' ? (
-              snapshot?.albums.length ? <><div className="library-collection-grid">{snapshot.albums.slice(0, listLimit).map(renderAlbum)}</div>{snapshot.albums.length > listLimit ? <button className="library-load-more" type="button" onClick={() => setListLimit((limit) => limit + 80)}>LOAD MORE ALBUMS</button> : null}</>
+              snapshot?.albums.length ? <><div className="library-collection-grid">{snapshot.albums.slice(0, listLimit).map(renderAlbum)}</div>{snapshot.albums.length > listLimit ? <button className="library-load-more" type="button" onClick={() => loadMore}>LOAD MORE ALBUMS</button> : null}</>
                 : <EmptyState icon={Disc3} title="No albums yet" description="Albums are grouped from the metadata in your imported music." variant="artwork" />
             ) : null}
 
             {activeSection === 'artists' ? (
-              snapshot?.artists.length ? <><div className="library-collection-grid">{snapshot.artists.slice(0, listLimit).map(renderArtist)}</div>{snapshot.artists.length > listLimit ? <button className="library-load-more" type="button" onClick={() => setListLimit((limit) => limit + 80)}>LOAD MORE ARTISTS</button> : null}</>
+              snapshot?.artists.length ? <><div className="library-collection-grid">{snapshot.artists.slice(0, listLimit).map(renderArtist)}</div>{snapshot.artists.length > listLimit ? <button className="library-load-more" type="button" onClick={() => loadMore}>LOAD MORE ARTISTS</button> : null}</>
                 : <EmptyState icon={Mic2} title="No artists yet" description="Artists are gathered from the music stored in your library." variant="artwork" />
             ) : null}
 
