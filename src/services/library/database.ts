@@ -8,6 +8,8 @@ import type {
   LibraryTrack,
   StoredArtwork,
   StoredAudioSource,
+  PlaybackHistoryEntry,
+  PlaybackSessionRecord,
 } from '../../types/library';
 
 interface LibraryDatabase extends DBSchema {
@@ -26,10 +28,16 @@ interface LibraryDatabase extends DBSchema {
   files: { key: string; value: StoredAudioSource };
   artwork: { key: string; value: StoredArtwork };
   preferences: { key: string; value: LibraryPreferences };
+  playback: { key: string; value: PlaybackSessionRecord };
+  history: {
+    key: string;
+    value: PlaybackHistoryEntry;
+    indexes: { 'by-track': string; 'by-started-at': string };
+  };
 }
 
 const DATABASE_NAME = 'local-audio-library';
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 
 const DEFAULT_PREFERENCES: LibraryPreferences = {
   id: 'library',
@@ -58,6 +66,12 @@ export function openLibraryDatabase(): Promise<IDBPDatabase<LibraryDatabase>> {
         if (!database.objectStoreNames.contains('files')) database.createObjectStore('files', { keyPath: 'id' });
         if (!database.objectStoreNames.contains('artwork')) database.createObjectStore('artwork', { keyPath: 'id' });
         if (!database.objectStoreNames.contains('preferences')) database.createObjectStore('preferences', { keyPath: 'id' });
+        if (!database.objectStoreNames.contains('playback')) database.createObjectStore('playback', { keyPath: 'id' });
+        if (!database.objectStoreNames.contains('history')) {
+          const history = database.createObjectStore('history', { keyPath: 'id' });
+          history.createIndex('by-track', 'trackId');
+          history.createIndex('by-started-at', 'startedAt');
+        }
       },
     }).catch((error: unknown) => {
       databasePromise = undefined;
@@ -154,6 +168,64 @@ export async function saveArtwork(artwork: StoredArtwork): Promise<void> {
 export async function getArtwork(id: string): Promise<StoredArtwork | undefined> {
   const database = await openLibraryDatabase();
   return database.get('artwork', id);
+}
+
+
+export async function getPlaybackSession(): Promise<PlaybackSessionRecord | undefined> {
+  const database = await openLibraryDatabase();
+  return database.get('playback', 'session');
+}
+
+export async function savePlaybackSession(record: PlaybackSessionRecord): Promise<void> {
+  const database = await openLibraryDatabase();
+  await database.put('playback', { ...record, updatedAt: new Date().toISOString() });
+}
+
+export async function savePlaybackHistoryEntry(entry: PlaybackHistoryEntry): Promise<void> {
+  const database = await openLibraryDatabase();
+  await database.put('history', entry);
+}
+
+export async function getPlaybackHistory(trackId?: string): Promise<PlaybackHistoryEntry[]> {
+  const database = await openLibraryDatabase();
+  const entries = trackId
+    ? await database.getAllFromIndex('history', 'by-track', trackId)
+    : await database.getAll('history');
+  return entries.sort((first, second) => second.startedAt.localeCompare(first.startedAt));
+}
+
+export async function updateTrackPlaybackStats(
+  trackId: string,
+  lastPlayedAt: string,
+  incrementPlayCount = false,
+): Promise<void> {
+  const database = await openLibraryDatabase();
+  const track = await database.get('tracks', trackId);
+  if (!track) return;
+  track.lastPlayedAt = lastPlayedAt;
+  if (incrementPlayCount) track.playCount = (track.playCount ?? 0) + 1;
+  await database.put('tracks', track);
+}
+
+export async function replaceAudioSourceWithBlob(trackId: string, blob: Blob, fileName: string): Promise<void> {
+  const database = await openLibraryDatabase();
+  const [source, track] = await Promise.all([
+    database.get('files', trackId),
+    database.get('tracks', trackId),
+  ]);
+  if (!track) throw new Error('This track no longer exists in the local library.');
+
+  await database.put('files', {
+    id: trackId,
+    kind: 'blob',
+    blob,
+    fileName,
+    size: blob.size,
+    folderId: source?.folderId ?? track.folderId,
+    relativePath: source?.relativePath ?? track.sourceKey,
+    sourceKey: source?.sourceKey ?? track.sourceKey,
+    modifiedAt: new Date().toISOString(),
+  });
 }
 
 function stableId(prefix: string, value: string): string {

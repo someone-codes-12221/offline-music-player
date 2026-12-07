@@ -71,3 +71,20 @@
 ## D-018 — Duplicates are not title-based
 **Decision:** Use sampled file-content fingerprints and folder-relative source identity, never title alone.  
 **Reason:** Different audio files can share titles; rescans of the same source path should update the existing record rather than create a duplicate.
+
+
+## D-019 — One central playback engine
+**Decision:** The app uses one app-scoped playback service instance and one browser audio element. Feature components subscribe to its state and invoke service methods.  
+**Reason:** Playback must survive route changes and must not create competing audio instances. A platform-independent contract allows a native adapter later.
+
+## D-020 — Resolve existing local sources on demand
+**Decision:** Playback resolves the existing IndexedDB source record by track ID. Handle-backed sources are read from their original file handle after permission validation; fallback imports reuse the Blob already stored by Phase 2. Temporary object URLs are unloaded and revoked when no longer needed.  
+**Reason:** Do not copy handle-backed audio or create redundant persistent audio files. Make browser file-access limitations explicit.
+
+## D-021 — Listening history stays local and event-driven
+**Decision:** Create history only after the browser's real playing event. Update play counts only after a completed track or a meaningful measured listening duration. Store queue/settings/resume positions and history in IndexedDB.  
+**Reason:** Home and Smart Shuffle must use actual local listening data without remote analytics or fabricated history.
+
+## D-022 — Browser media capabilities are not native guarantees
+**Decision:** Use Media Session where supported, but do not claim Android lock-screen, notification, Bluetooth/headset, audio-focus, interruption, guaranteed crossfade or gapless behaviour from browser APIs.  
+**Reason:** Those capabilities need real-device validation and a native Android playback adapter.

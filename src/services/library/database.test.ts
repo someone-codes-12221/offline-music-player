@@ -75,22 +75,36 @@ describe('local IndexedDB library', () => {
     expect((await loadLibrarySnapshot()).tracks).toHaveLength(1);
   });
 
-  it('upgrades a version-one database without losing existing tracks', async () => {
+  it('upgrades the Phase 2 schema without losing local tracks or audio sources', async () => {
     await resetDatabaseConnectionForTests();
     await deleteDB('local-audio-library');
-    const legacy = await openDB('local-audio-library', 1, {
+    const legacy = await openDB('local-audio-library', 2, {
       upgrade(database) {
-        const store = database.createObjectStore('tracks', { keyPath: 'id' });
-        store.put(track);
+        database.createObjectStore('tracks', { keyPath: 'id' });
+        database.createObjectStore('albums', { keyPath: 'id' });
+        database.createObjectStore('artists', { keyPath: 'id' });
+        database.createObjectStore('folders', { keyPath: 'id' });
+        database.createObjectStore('files', { keyPath: 'id' });
+        database.createObjectStore('artwork', { keyPath: 'id' });
+        database.createObjectStore('preferences', { keyPath: 'id' });
       },
+    });
+    await legacy.put('tracks', track);
+    await legacy.put('files', {
+      id: track.id,
+      kind: 'blob',
+      blob: new Blob(['original local audio']),
+      fileName: track.fileName,
+      size: 20,
     });
     legacy.close();
 
     const migrated = await openLibraryDatabase();
-    expect(migrated.version).toBe(2);
+    expect(migrated.version).toBe(3);
     expect((await migrated.get('tracks', track.id))?.title).toBe('Midnight Signal');
-    expect(migrated.objectStoreNames.contains('artwork')).toBe(true);
-    expect(migrated.objectStoreNames.contains('preferences')).toBe(true);
+    expect((await migrated.get('files', track.id))?.kind).toBe('blob');
+    expect(migrated.objectStoreNames.contains('playback')).toBe(true);
+    expect(migrated.objectStoreNames.contains('history')).toBe(true);
   });
 
   it('normalizes duplicate preference IDs before persistence', async () => {

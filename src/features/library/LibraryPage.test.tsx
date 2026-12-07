@@ -8,6 +8,7 @@ import {
   saveTrack,
 } from '../../services/library/database';
 import { LibraryPage } from './LibraryPage';
+import { PlaybackProvider } from '../playback/PlaybackContext';
 
 const track: LibraryTrack = {
   id: 'test-track',
@@ -32,7 +33,7 @@ beforeEach(async () => {
 
 describe('LibraryPage', () => {
   it('shows the first-time local music setup without fabricated library content', async () => {
-    render(<MemoryRouter><LibraryPage /></MemoryRouter>);
+    render(<MemoryRouter><PlaybackProvider><LibraryPage /></PlaybackProvider></MemoryRouter>);
     expect(await screen.findByRole('heading', { name: /Bring your collection in/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /SELECT MUSIC FOLDER/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /IMPORT AUDIO FILES/i })).toBeInTheDocument();
