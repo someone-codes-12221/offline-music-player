@@ -41,9 +41,9 @@ async function extractArtworkColour(track: LibraryTrack | null): Promise<string 
     if (!context) return null;
     context.drawImage(bitmap, 0, 0, 1, 1);
     const pixel = context.getImageData(0, 0, 1, 1).data;
-    const red = Math.round(pixel[0] * 0.68);
-    const green = Math.round(pixel[1] * 0.68);
-    const blue = Math.round(pixel[2] * 0.68);
+    const red = Math.round((pixel[0] ?? 0) * 0.68);
+    const green = Math.round((pixel[1] ?? 0) * 0.68);
+    const blue = Math.round((pixel[2] ?? 0) * 0.68);
     return 'rgb(' + red + ' ' + green + ' ' + blue + ')';
   } catch {
     return null;

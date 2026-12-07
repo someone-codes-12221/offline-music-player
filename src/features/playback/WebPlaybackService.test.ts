@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteDB } from 'idb';
 import type { LibraryTrack } from '../../types/library';
-import { getPlaybackHistory, getTrackRecord, resetDatabaseConnectionForTests, saveTrack } from '../library/database';
-import { WebPlaybackService, smartShuffleTracks } from './WebPlaybackService';
-import type { ResolvedAudioSource } from './playbackTypes';
+import { getPlaybackHistory, getTrackRecord, resetDatabaseConnectionForTests, saveTrack } from '../../services/library/database';
+import { WebPlaybackService, smartShuffleTracks } from '../../services/playback/WebPlaybackService';
+import type { ResolvedAudioSource } from '../../services/playback/playbackTypes';
 
 class FakeAudio extends EventTarget {
   src = '';
@@ -15,7 +15,7 @@ class FakeAudio extends EventTarget {
   muted = false;
   playbackRate = 1;
   preload = 'auto';
-  buffered = { length: 0, end: () => 0 } as TimeRanges;
+  buffered = { length: 0, end: () => 0 } as unknown as TimeRanges;
   error: MediaError | null = null;
   play = vi.fn(async () => {
     this.paused = false;
