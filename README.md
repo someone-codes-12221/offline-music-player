@@ -21,7 +21,13 @@ This repository starts a premium offline music player designed for Android phone
 ## Requirements
 
 - Node.js 22.14 or newer
-- npm 10 or newer
+- npm 11.6 or newer (npm 11.21.3 is used in CI)
+
+Node.js 22 may include an older npm 10 release. Upgrade npm when necessary:
+
+~~~bash
+npm install --global npm@11.21.3
+~~~
 
 ## Install and run
 

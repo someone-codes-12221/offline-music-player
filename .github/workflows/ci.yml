@@ -25,6 +25,11 @@ jobs:
         with:
           node-version: 22
 
+      # Node 22 runners may ship npm 10. npm 11.6+ fixes the Arborist peer-set crash
+      # encountered with modern optional peer dependency graphs.
+      - name: Update npm
+        run: npm install --global npm@11.21.3
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
