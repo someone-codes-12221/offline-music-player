@@ -1,0 +1,68 @@
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 9px, 0);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ambient-drift {
+  from {
+    transform: translate3d(-1%, 0.5%, 0) scale(1);
+  }
+
+  to {
+    transform: translate3d(1.4%, -1%, 0) scale(1.035);
+  }
+}
+
+.page-enter {
+  animation: page-enter var(--motion-slow) cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.text-link,
+.library-tab,
+.bottom-navigation__item,
+.empty-state__symbol {
+  transition:
+    color var(--motion-standard) ease,
+    border-color var(--motion-standard) ease,
+    background-color var(--motion-standard) ease,
+    transform var(--motion-fast) ease;
+}
+
+.text-link:active,
+.library-tab:active {
+  transform: scale(0.98);
+}
+
+/* Shared transition hooks for later modal and drawer surfaces. */
+.modal-panel,
+.drawer-panel {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0);
+  transition:
+    opacity var(--motion-standard) ease,
+    transform var(--motion-standard) cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.modal-panel[data-open="true"],
+.drawer-panel[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

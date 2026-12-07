@@ -1,0 +1,119 @@
+.library-heading {
+  margin-bottom: 27px;
+}
+
+.library-heading__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 7px;
+}
+
+.library-heading h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(49px, 13vw, 65px);
+  font-weight: 400;
+  letter-spacing: -0.065em;
+  line-height: 0.98;
+}
+
+.library-heading h1 span {
+  color: var(--color-accent);
+}
+
+.library-heading__index {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+.library-heading__description {
+  margin: 13px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.library-tabs-wrap {
+  margin-inline: -4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.library-tabs-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+.library-tabs {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  gap: 3px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.library-tab {
+  position: relative;
+  display: inline-flex;
+  min-height: 47px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.library-tab::after {
+  position: absolute;
+  right: 10px;
+  bottom: -1px;
+  left: 10px;
+  height: 1px;
+  background: transparent;
+  content: "";
+  transition: background var(--motion-standard) ease;
+}
+
+.library-tab.is-active {
+  color: var(--color-text-primary);
+}
+
+.library-tab.is-active::after {
+  background: var(--color-accent);
+}
+
+.library-panel {
+  min-height: 270px;
+  padding-top: 22px;
+}
+
+.library-panel__topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 17px;
+}
+
+.library-panel__count {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.library-panel .empty-state {
+  min-height: 144px;
+}
+
+.library-footnote {
+  margin: 14px 0 0;
+  color: var(--color-text-muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
