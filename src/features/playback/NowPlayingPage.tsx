@@ -63,19 +63,19 @@ export function NowPlayingPage() {
   const [fadeOut, setFadeOut] = useState(false);
   const [customMinutes, setCustomMinutes] = useState('20');
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
-  const [artColour, setArtColour] = useState<string | null>(null);
+  const [artColourResult, setArtColourResult] = useState<{ trackId: string; colour: string | null } | null>(null);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [localError, setLocalError] = useState('');
   const [favouriteBusy, setFavouriteBusy] = useState(false);
 
   useEffect(() => {
+    if (!track) return;
     let active = true;
-    setArtColour(null);
     void extractArtworkColour(track).then((colour) => {
-      if (active) setArtColour(colour);
+      if (active) setArtColourResult({ trackId: track.id, colour });
     });
     return () => { active = false; };
-  }, [track?.id, track?.artworkId]);
+  }, [track]);
 
   useEffect(() => {
     const update = () => setRemainingMs(service.getSleepRemainingMs());
@@ -92,6 +92,7 @@ export function NowPlayingPage() {
     ? Math.min(100, snapshot.positionMs / snapshot.durationMs * 100)
     : 0;
   const playing = snapshot.status === 'playing' || snapshot.status === 'buffering';
+  const artColour = artColourResult?.trackId === track?.id ? artColourResult.colour : null;
   const playerStyle = { '--now-playing-art-colour': artColour ?? 'var(--color-accent)' } as CSSProperties;
 
   const onReselectFile = async (event: ChangeEvent<HTMLInputElement>) => {
