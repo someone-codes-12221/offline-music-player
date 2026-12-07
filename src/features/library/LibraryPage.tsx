@@ -431,7 +431,7 @@ export function LibraryPage() {
         <section className="library-setup">
           <div className="library-setup__art" aria-hidden="true"><span className="library-setup__disc"><span /></span><span className="library-setup__orbit" /></div>
           <span className="eyebrow">YOUR MUSIC, LOCALLY</span>
-          <h1>Bring your<br /><em>collection</em> in.</h1>
+          <h1 aria-label="Bring your collection in.">Bring your<br /><em>collection</em> in.</h1>
           <p>Choose a music folder or import audio files. Your music stays in this browser on this device—nothing is uploaded.</p>
           <div className="library-setup__actions">
             <button type="button" onClick={() => void addFolder()}><FolderPlus size={17} /> SELECT MUSIC FOLDER</button>

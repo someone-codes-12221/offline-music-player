@@ -81,7 +81,6 @@ describe('library scanning', () => {
       name: 'Denied Music',
     } as unknown as FileSystemDirectoryHandle;
     const folder = { id: 'denied-folder', name: 'Denied Music', accessMode: 'handle' as const, handle: deniedHandle, excluded: false, addedAt: new Date().toISOString() };
-    await saveFolder(folder);
     await expect(scanDirectoryHandle(folder)).rejects.toThrow('Folder access was not granted');
   });
 });
