@@ -26,7 +26,7 @@ export async function extractAudioMetadata(file: File): Promise<MetadataResult> 
     title: common.title?.trim() || filenameTitle(file.name),
     artist: common.artist?.trim() || common.albumArtist?.trim() || 'Unknown Artist',
     album: common.album?.trim() || 'Unknown Album',
-    albumArtist: common.albumartist?.trim() || undefined,
+    albumArtist: common.albumArtist?.trim() || undefined,
     trackNumber: common.trackNumber ?? undefined,
     discNumber: common.discNumber ?? undefined,
     genre: common.genres?.filter(Boolean).join(', ') || undefined,
