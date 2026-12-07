@@ -1,15 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { AudioLines, Disc3, Menu, Mic2, MoreHorizontal, Music2, Search, X } from 'lucide-react';
 import { NAVIGATION_ITEMS } from '../../app/navigation';
 import { BottomNavigation } from '../navigation/BottomNavigation';
 import { MiniPlayer } from '../../features/playback/MiniPlayer';
+import { usePlayback } from '../../features/playback/PlaybackContext';
 import { Artwork } from '../common/Artwork';
 import type { LibrarySnapshot } from '../../types/library';
 import { loadLibrarySnapshot, saveRecentSearch } from '../../services/library/database';
 import { searchLibrary } from '../../services/library/search';
 
 export function AppShell() {
+  const location = useLocation();
+  const isNowPlaying = location.pathname === '/now-playing';
+  const { snapshot } = usePlayback();
   const [panel, setPanel] = useState<'navigation' | 'search' | 'more' | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [library, setLibrary] = useState<LibrarySnapshot>();
@@ -44,7 +48,7 @@ export function AppShell() {
     <div className="app-shell">
       <div className="ambient-field" aria-hidden="true" />
       <div className="app-frame">
-        <header className="app-header">
+        {!isNowPlaying ? <header className="app-header">
           <button
             className="app-header__action"
             type="button"
@@ -78,9 +82,9 @@ export function AppShell() {
               <MoreHorizontal size={22} />
             </button>
           </div>
-        </header>
+        </header> : null}
 
-        {panel ? (
+        {!isNowPlaying && panel ? (
           <div className="header-panel" role="region" aria-label="Header options">
             {panel === 'navigation' ? (
               <nav className="header-panel__links" aria-label="Quick navigation">
@@ -124,9 +128,9 @@ export function AppShell() {
           </div>
         ) : null}
 
-        <main className="app-content"><Outlet /></main>
+        <main className={'app-content' + (snapshot.currentTrack && !isNowPlaying ? ' app-content--with-mini-player' : '')}><Outlet /></main>
         <footer className="app-footer">
-          <MiniPlayer track={null} />
+          {location.pathname !== '/now-playing' ? <MiniPlayer /> : null}
           <BottomNavigation />
         </footer>
       </div>

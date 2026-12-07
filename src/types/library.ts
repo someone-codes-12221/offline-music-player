@@ -120,3 +120,31 @@ export type LibrarySearchItem =
   | { type: 'track'; id: string; title: string; subtitle: string; artworkId?: string }
   | { type: 'album'; id: string; title: string; subtitle: string; artworkId?: string }
   | { type: 'artist'; id: string; title: string; subtitle: string; artworkId?: string };
+
+
+export type PlaybackShuffleMode = 'off' | 'normal' | 'smart';
+
+export interface PlaybackSessionRecord {
+  id: 'session';
+  queueTrackIds: string[];
+  originalQueueTrackIds: string[];
+  currentTrackId: string | null;
+  queueIndex: number;
+  positionsByTrack: Record<string, number>;
+  volume: number;
+  muted: boolean;
+  playbackRate: number;
+  shuffleMode: PlaybackShuffleMode;
+  repeatMode: 'off' | 'all' | 'one';
+  rememberPosition: boolean;
+  updatedAt: string;
+}
+
+export interface PlaybackHistoryEntry {
+  id: string;
+  trackId: string;
+  startedAt: string;
+  endedAt?: string;
+  listenedMs: number;
+  completed: boolean;
+}
