@@ -92,7 +92,9 @@ export function NowPlayingPage() {
     ? Math.min(100, snapshot.positionMs / snapshot.durationMs * 100)
     : 0;
   const playing = snapshot.status === 'playing' || snapshot.status === 'buffering';
-  const artColour = artColourResult?.trackId === track?.id ? artColourResult.colour : null;
+  const artColour = artColourResult && track && artColourResult.trackId === track.id
+    ? artColourResult.colour
+    : null;
   const playerStyle = { '--now-playing-art-colour': artColour ?? 'var(--color-accent)' } as CSSProperties;
 
   const onReselectFile = async (event: ChangeEvent<HTMLInputElement>) => {
