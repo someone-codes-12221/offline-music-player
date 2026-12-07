@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, Outlet } from 'react-router-dom';
 import { AudioLines, Menu, MoreHorizontal, Search, X } from 'lucide-react';
 import { NAVIGATION_ITEMS } from '../../app/navigation';
 import { BottomNavigation } from '../navigation/BottomNavigation';
