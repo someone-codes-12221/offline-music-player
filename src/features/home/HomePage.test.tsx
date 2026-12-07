@@ -32,7 +32,7 @@ describe('HomePage', () => {
 
     expect(screen.getAllByText('2')).toHaveLength(2);
     expect(screen.getAllByText('An Artist')).toHaveLength(6);
-    expect(screen.getByText('First track')).toBeInTheDocument();
+    expect(screen.getAllByText('First track')).toHaveLength(3);
     expect(screen.getByText('8')).toBeInTheDocument();
     expect(screen.queryByText('Your listening starts here.')).not.toBeInTheDocument();
   });
