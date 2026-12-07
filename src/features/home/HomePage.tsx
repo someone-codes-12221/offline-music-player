@@ -30,7 +30,7 @@ function addedDate(value?: string) {
 }
 
 function Artwork({ track, size = 'regular' }: { track: Track; size?: 'regular' | 'large' }) {
-  const [objectUrl, setObjectUrl] = useState<string>();
+  const [loadedArtwork, setLoadedArtwork] = useState<{ id: string; url: string }>();
   const artworkId = (track as Track & { artworkId?: string }).artworkId;
 
   useEffect(() => {
@@ -40,17 +40,17 @@ function Artwork({ track, size = 'regular' }: { track: Track; size?: 'regular' |
       void getArtwork(artworkId).then((record) => {
         if (record && !cancelled) {
           url = URL.createObjectURL(record.blob);
-          setObjectUrl(url);
+          setLoadedArtwork({ id: artworkId, url });
         }
-      }).catch(() => setObjectUrl(undefined));
-    } else {
-      setObjectUrl(undefined);
+      }).catch(() => undefined);
     }
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
   }, [artworkId]);
+
+  const objectUrl = loadedArtwork?.id === artworkId ? loadedArtwork.url : undefined;
 
   if (track.artworkUri) {
     return <img className={'track-artwork track-artwork--' + size} src={track.artworkUri} alt="" loading="lazy" />;

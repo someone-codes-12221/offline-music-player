@@ -56,9 +56,31 @@ function errorMessage(error: unknown): string {
 }
 
 export function LibraryPage() {
-  const [activeSection, setActiveSection] = useState<LibrarySection>('songs');
-  const [listLimit, setListLimit] = useState(80);
-  const [searchParams] = useSearchParams();
+  const [selectedSection, setSelectedSection] = useState<LibrarySection>('songs');
+  const [listLimits, setListLimits] = useState<Record<LibrarySection, number>>({
+    songs: 80, albums: 80, artists: 80, playlists: 80, favourites: 80,
+  });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedSection = searchParams.get('type');
+  const activeSection: LibrarySection =
+    requestedSection === 'songs' || requestedSection === 'albums' || requestedSection === 'artists'
+      ? requestedSection
+      : selectedSection;
+  const listLimit = listLimits[activeSection];
+  const loadMore = () => setListLimits((limits) => ({
+    ...limits,
+    [activeSection]: limits[activeSection] + 80,
+  }));
+  const chooseSection = (section: LibrarySection) => {
+    setSelectedSection(section);
+    if (searchParams.has('type')) {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.delete('type');
+        return next;
+      }, { replace: true });
+    }
+  };
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>();
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -77,15 +99,6 @@ export function LibraryPage() {
     const next = await loadLibrarySnapshot();
     setSnapshot(next);
   };
-
-  useEffect(() => { setListLimit(80); }, [activeSection]);
-
-  useEffect(() => {
-    const requestedSection = searchParams.get('type');
-    if (requestedSection === 'songs' || requestedSection === 'albums' || requestedSection === 'artists') {
-      setActiveSection(requestedSection);
-    }
-  }, [searchParams]);
 
   useEffect(() => {
     let active = true;
@@ -435,7 +448,7 @@ export function LibraryPage() {
                 const Icon = section.icon;
                 const active = section.id === activeSection;
                 return (
-                  <button key={section.id} id={'tab-' + section.id} type="button" role="tab" aria-selected={active} aria-controls="library-panel" className={'library-tab' + (active ? ' is-active' : '')} onClick={() => setActiveSection(section.id)}>
+                  <button key={section.id} id={'tab-' + section.id} type="button" role="tab" aria-selected={active} aria-controls="library-panel" className={'library-tab' + (active ? ' is-active' : '')} onClick={() => chooseSection(section.id)}>
                     <Icon size={16} strokeWidth={1.65} aria-hidden="true" /><span>{section.label}</span>
                   </button>
                 );
@@ -450,7 +463,7 @@ export function LibraryPage() {
             </div>
 
             {activeSection === 'songs' ? (
-              visibleTracks.length ? <><div className="library-track-list">{visibleTracks.slice(0, listLimit).map(renderTrack)}</div>{visibleTracks.length > listLimit ? <button className="library-load-more" type="button" onClick={() => setListLimit((limit) => limit + 80)}>LOAD MORE TRACKS</button> : null}</>
+              visibleTracks.length ? <><div className="library-track-list">{visibleTracks.slice(0, listLimit).map(renderTrack)}</div>{visibleTracks.length > listLimit ? <button className="library-load-more" type="button" onClick={loadMore}>LOAD MORE TRACKS</button> : null}</>
                 : <EmptyState icon={Music2} title="No songs yet" description="Add a music folder or import audio files to build your local collection." />
             ) : null}
 

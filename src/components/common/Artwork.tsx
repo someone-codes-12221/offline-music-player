@@ -9,7 +9,7 @@ interface ArtworkProps {
 }
 
 export function Artwork({ artworkId, alt, className = '' }: ArtworkProps) {
-  const [url, setUrl] = useState<string>();
+  const [loadedArtwork, setLoadedArtwork] = useState<{ id: string; url: string }>();
 
   useEffect(() => {
     let objectUrl: string | undefined;
@@ -18,17 +18,17 @@ export function Artwork({ artworkId, alt, className = '' }: ArtworkProps) {
       void getArtwork(artworkId).then((record) => {
         if (record && !cancelled) {
           objectUrl = URL.createObjectURL(record.blob);
-          setUrl(objectUrl);
+          setLoadedArtwork({ id: artworkId, url: objectUrl });
         }
-      }).catch(() => setUrl(undefined));
-    } else {
-      setUrl(undefined);
+      }).catch(() => undefined);
     }
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [artworkId]);
+
+  const url = loadedArtwork?.id === artworkId ? loadedArtwork.url : undefined;
 
   return (
     <span className={'library-artwork ' + className} aria-label={alt} role="img">
