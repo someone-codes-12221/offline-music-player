@@ -1,30 +1,25 @@
 # Development roadmap
 
-This roadmap preserves the agreed direction. Only Phase 1 is being implemented by this change.
+This roadmap tracks the web library implementation separately from later native and playback work.
 
-## Current phase — Phase 1: foundation and architecture
+## Current implementation — Phase 2: local music library
 
-- [x] React, Vite, and TypeScript project foundation
-- [x] Hash-based routing and GitHub Pages base path
-- [x] Mobile-first Home and Library shell
-- [x] Shared navigation and empty-state components
-- [x] Music, playback, theme, settings, and platform contracts
-- [x] Design tokens and reduced-motion-aware CSS motion
-- [x] PWA manifest and application-shell precaching
-- [x] Tests, linting, type checks, CI, Pages deployment workflow
-- [x] Product and architecture documentation
+- [x] First-run setup with folder selection and individual file import.
+- [x] Feature-detected File System Access API directory/file pickers.
+- [x] Fallback multi-file and `webkitdirectory` imports.
+- [x] IndexedDB schema for tracks, albums, artists, folders, audio sources, artwork and preferences.
+- [x] Browser metadata extraction for MP3, FLAC, WAV, M4A, AAC and OGG.
+- [x] Embedded front-cover artwork extraction and local artwork storage.
+- [x] Per-file scan progress, error recovery, unsupported-file skipping and duplicate matching.
+- [x] Songs, Albums, Artists and Favourites views backed by imported data.
+- [x] Local global search, persistent favourites and excluded source/track controls.
+- [x] Manual folder refresh and fallback-folder reselection flow.
+- [x] Home counts and recently-added section backed by the local library.
+- [x] Architecture, browser limitations and local storage documented.
+- [ ] Physical validation on a representative set of Android browsers and large real-world libraries.
+- [ ] Native Android storage integration (deferred to Phase 8).
 
-## Upcoming implementation — Phase 2: local library access
-
-Planned scope:
-- Design a local media permission and discovery flow.
-- Introduce web/native media-library adapters without coupling UI to platform APIs.
-- Read local audio metadata and artwork where supported.
-- Create a local persistence layer for library metadata and user settings.
-- Populate Songs, Albums, Artists, and Favourites from actual local files.
-- Keep unsupported browser cases explicit and prepare Android-specific access for the packaged app.
-
-This phase is not started by the Phase 1 foundation change.
+Phase 2 is the browser implementation. A successful CI build and simulated IndexedDB tests do not substitute for physical-device checks. Web playback is not part of this phase.
 
 ## Future features
 
@@ -34,9 +29,8 @@ This phase is not started by the Phase 1 foundation change.
 - Playback persistence and error recovery.
 
 ### Phase 4 — Library experience
-- Sorting, filtering, search, album/artist detail pages.
-- Playlist creation and editing.
-- Artwork extraction, caching, and refresh handling.
+- Sorting, filtering, album/artist detail pages, playlist creation and editing.
+- Large-library virtualisation and further artwork/query optimisation.
 
 ### Phase 5 — Now Playing and audio experience
 - Full-screen Now Playing presentation.
@@ -45,9 +39,9 @@ This phase is not started by the Phase 1 foundation change.
 - Reliable mini-player behaviour.
 
 ### Phase 6 — Customisation Studio
-- Theme, colour, typography, spacing, and layout customisation.
-- Navigation ordering, visibility, icon, label, and supported style choices.
-- Screen-specific presentation, motion options, and artwork layouts.
+- Theme, colour, typography, spacing and layout customisation.
+- Navigation ordering, visibility, icon, label and supported style choices.
+- Screen-specific presentation, motion options and artwork layouts.
 - Presets with local save and import/export.
 
 ### Phase 7 — Collections and insight
@@ -56,16 +50,16 @@ This phase is not started by the Phase 1 foundation change.
 - No cloud analytics or data collection.
 
 ### Phase 8 — Android integration and hardening
-- Add Capacitor or a suitable native Android shell when the app requirements are defined.
-- Implement background playback, media notification/session integration, audio focus, and lifecycle handling.
-- Verify storage permissions, device compatibility, battery behaviour, and release packaging.
+- Add Capacitor or a suitable native Android shell when app requirements are defined.
+- Implement Android SAF/MediaStore access, background playback, media notifications/session integration, audio focus and lifecycle handling.
+- Verify storage permissions, device compatibility, battery behaviour and release packaging.
 
 ## Explicitly deferred
 
-- Local audio scanning, importing, and playback in Phase 1.
-- Streaming, remote APIs, account/login, cloud sync, and analytics.
-- Capacitor and native Android plugins.
-- Lyrics, visualizers, smart collections, detailed statistics, playlist editing.
+- Audio playback, queue management, background playback and Now Playing.
+- Playlist creation/editing and album/artist detail screens.
+- Native Android storage APIs and Capacitor.
+- Lyrics, visualizers, smart collections and detailed listening statistics.
 - Full Customisation Studio and preset exchange.
 - UI sound effects and haptic feedback.
-- Final product name, logo, and brand assets.
+- Final product name, logo and brand assets.

@@ -1,29 +1,55 @@
 # Offline Music Player
 
-A mobile-first, local-first music player foundation. The product name and logo are intentionally undecided.
+A mobile-first, local-first music player web app for music stored on the user's own device. The product name and logo remain intentionally undecided.
 
-## Project overview
+## Current status
 
-This repository starts a premium offline music player designed for Android phones first, with a web application as the initial delivery surface. The experience is private by default: no account, cloud service, music streaming dependency, analytics, or remote asset requirement.
+**Phase 2 implements a real browser-local music library.** Users can choose supported folders or individual audio files, extract metadata and embedded cover art, browse Songs/Albums/Artists/Favourites, search locally, favourite items, exclude tracks/folders and manually refresh configured folders.
 
-**Phase 1 establishes the application shell and engineering foundation only.** It does not scan local files, import music, or play audio. The PWA service worker makes the application shell available after a successful first load; it does not grant access to device music or implement offline playback.
+This phase does **not** implement audio playback, the queue, Now Playing, playlists, background audio or native Android storage APIs.
 
 ## Technology
 
-- React 19, TypeScript, and Vite 8
-- React Router with HashRouter for GitHub Pages-compatible navigation
-- Custom CSS with central CSS-variable design tokens
+- React 19, TypeScript and Vite 8
+- React Router HashRouter for GitHub Pages-compatible routes
+- Custom CSS with central design tokens
 - Lucide React icons
-- Vitest and React Testing Library
-- vite-plugin-pwa with Workbox-generated service worker
-- GitHub Actions and GitHub Pages
+- `music-metadata` for browser-side tags, audio properties and embedded artwork
+- `idb` for IndexedDB persistence
+- Vitest, React Testing Library and fake-indexeddb
+- vite-plugin-pwa with Workbox application-shell precaching
+
+## Supported audio formats
+
+MP3, FLAC, WAV, M4A, AAC and OGG-family files (.ogg/.oga/.opus).
+
+Where available, metadata includes title, artist, album, album artist, track/disc number, genre, year, duration, bitrate, sample rate and embedded front-cover artwork. Missing title/artist/album values fall back to the filename, Unknown Artist and Unknown Album. A corrupt or unreadable file is reported and does not stop the rest of a scan.
+
+## Folder access and browser limitations
+
+- Preferred: `showDirectoryPicker()` for folders and `showOpenFilePicker()` for individual files. Handles are stored in IndexedDB and permissions are checked before a refresh.
+- Fallback: `<input type="file" webkitdirectory>` for directory snapshots, or a multiple-file input for separate files.
+- A fallback directory input does not grant a persistent live folder handle. The selected files are stored as local Blob copies and the user must reselect the folder to scan it again. Individual files chosen with the fallback input are local snapshots; import them again to pick up later changes.
+- The File System Access picker methods are currently Chromium-oriented. Firefox and Safari do not expose these picker methods; they use the file-input fallback when their browser/device picker supports it. Folder selection on mobile depends on the browser and operating-system picker.
+- File handles and IndexedDB records are origin-specific. Clearing site data can remove the local library. The app requests persistent storage where supported and warns when the browser does not grant it. Storage can still be evicted under browser policy. Blob quota is checked before writes; quota errors appear in the scan summary rather than silently dropping a file.
+- HTTPS is required for the secure-context File System Access API. GitHub Pages is served over HTTPS.
+
+## Local storage and privacy
+
+IndexedDB stores tracks, albums, artists, folder records, audio-source references, artwork Blobs, favourites and exclusions. In browsers with folder/file handle support, the app stores handles rather than copying those audio files. In fallback imports, it stores audio Blobs locally because the picker only returns a snapshot. No audio, metadata, artwork or search data is uploaded. The service worker precaches app assets only and does not cache audio.
+
+Removing a configured folder removes its scan source, not original files or previously imported tracks. Excluding a track or folder hides it from normal views and can be reversed.
+
+## Manual scanning
+
+Scanning starts only after folder/file selection or a manual Refresh action. The app does not scan the device or run continuous background scans. Folder and individual file handles are rechecked before refresh; revoked permission is reported and must be granted again. Fallback folders require reselection to refresh. Fallback individual-file snapshots are not re-scanned from their original device location; import the files again to update them.
 
 ## Requirements
 
 - Node.js 22.14 or newer
 - npm 11.6 or newer (npm 11.21.3 is used in CI)
 
-Node.js 22 may include an older npm 10 release. Upgrade npm when necessary:
+Upgrade npm when needed:
 
 ~~~bash
 npm install --global npm@11.21.3
@@ -36,8 +62,6 @@ npm install
 npm run dev
 ~~~
 
-Vite prints the local development URL in the terminal. No production feature depends on a local development server.
-
 ## Development commands
 
 | Command | Purpose |
@@ -48,42 +72,21 @@ Vite prints the local development URL in the terminal. No production feature dep
 | npm test | Run the automated test suite once |
 | npm run test:watch | Run tests in watch mode |
 | npm run build | Create the production build in dist/ |
-| npm run check | Run type checks, lint, tests, and build |
+| npm run check | Run type checks, lint, tests and build |
 
 ## GitHub Pages deployment
 
-The Vite base path is configured as /offline-music-player/ for this repository. The app uses hash-based routes, so navigating to Home or Library does not require GitHub Pages to rewrite application routes.
+Vite builds under `/offline-music-player/` and HashRouter keeps routes inside the URL hash. The deployment workflow publishes `dist/` after changes reach `main`.
 
-The deployment workflow at .github/workflows/deploy.yml builds the site and publishes the dist/ directory when changes reach main.
+Repository setting required: open **Settings → Pages → Build and deployment → Source** and select **GitHub Actions** if it is not already enabled.
 
-**One repository setting must be enabled manually:** open **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**. The repository currently has Pages disabled; the workflow cannot change that repository setting.
+## Known limitations and next work
 
-The workflow uses the official GitHub Pages configure, upload, and deploy actions. A deployment occurs after the Phase 1 pull request is merged into main, not merely when the feature branch is pushed.
+- Physical Android browser checks and large-library profiling remain outstanding.
+- Browser folder and handle support varies. The app does not promise persistent folder access outside compatible browsers.
+- Imported fallback files consume the browser origin's quota; very large libraries can exceed it.
+- Metadata parser coverage depends on tags actually present in each file. Not every bitrate/sample-rate field or artwork block exists.
+- Track lists are currently rendered as a plain list; virtualisation and deeper album/artist pages are future library polish.
+- Playlists remain a placeholder. There is no playback engine or Android MediaStore/SAF integration yet.
 
-## Offline and privacy boundary
-
-The service worker precaches the generated application shell and static files needed to render it. Audio extensions are deliberately excluded. No music files are uploaded, transmitted, or placed in a service-worker cache.
-
-Actual local music discovery, Android storage permissions, persistent library metadata, background playback, media notifications, and device integration are later implementation work. The current browser shell must not be described as a working offline music player.
-
-## Current implementation status
-
-### Implemented in Phase 1
-- Mobile-first Home and Library shell
-- Configuration-driven bottom navigation
-- Reusable empty states and section headings
-- Foundational domain and platform adapter types
-- Theme and user-settings preference types
-- CSS design tokens, motion primitives, and reduced-motion support
-- HashRouter, repository base path, PWA manifest, and application-shell caching
-- Unit tests, TypeScript checks, linting, CI, and Pages deployment workflow
-- Product, architecture, roadmap, and decision documentation
-
-### Explicitly not implemented
-- Local audio-file scanning or importing
-- Playback, queue management, audio controls, and background playback
-- Lyrics, visualizers, statistics, smart collections, or playlist editing
-- Customisation Studio or preset import/export
-- Capacitor or native Android services
-
-See docs/DEVELOPMENT_ROADMAP.md for the staged plan.
+See `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` and `docs/DEVELOPMENT_ROADMAP.md` for implementation boundaries.
