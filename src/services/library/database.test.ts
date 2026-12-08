@@ -115,9 +115,10 @@ describe('local IndexedDB library', () => {
     const legacySettings = { id: 'main', retained: true };
     const legacyPreset = { id: 'legacy-preset', name: 'Keep me' };
     const legacyLyrics = { trackId: 'legacy-track', rawText: 'Keep this local data' };
-    await legacy.put('experienceSettings' as never, legacySettings as never);
-    await legacy.put('experiencePresets' as never, legacyPreset as never);
-    await legacy.put('lyrics' as never, legacyLyrics as never);
+    const legacyWriter = legacy as unknown as { put: (storeName: string, value: unknown) => Promise<unknown> };
+    await legacyWriter.put('experienceSettings', legacySettings);
+    await legacyWriter.put('experiencePresets', legacyPreset);
+    await legacyWriter.put('lyrics', legacyLyrics);
     legacy.close();
 
     const reopened = await openLibraryDatabase();
@@ -125,9 +126,10 @@ describe('local IndexedDB library', () => {
     expect(reopened.objectStoreNames.contains('experienceSettings')).toBe(true);
     expect(reopened.objectStoreNames.contains('experiencePresets')).toBe(true);
     expect(reopened.objectStoreNames.contains('lyrics')).toBe(true);
-    expect(await reopened.get('experienceSettings' as never, 'main' as never)).toEqual(legacySettings);
-    expect(await reopened.get('experiencePresets' as never, 'legacy-preset' as never)).toEqual(legacyPreset);
-    expect(await reopened.get('lyrics' as never, 'legacy-track' as never)).toEqual(legacyLyrics);
+    const legacyReader = reopened as unknown as { get: (storeName: string, key: IDBValidKey) => Promise<unknown> };
+    expect(await legacyReader.get('experienceSettings', 'main')).toEqual(legacySettings);
+    expect(await legacyReader.get('experiencePresets', 'legacy-preset')).toEqual(legacyPreset);
+    expect(await legacyReader.get('lyrics', 'legacy-track')).toEqual(legacyLyrics);
   });
 
   it('normalizes duplicate preference IDs before persistence', async () => {
