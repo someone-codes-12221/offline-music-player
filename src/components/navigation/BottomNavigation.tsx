@@ -9,6 +9,11 @@ const TRACK_ITEMS = Array.from(
   (_, index) => MUSIC_CATEGORY_ITEMS[index % CATEGORY_COUNT]!,
 );
 
+interface PendingCategorySelection {
+  readonly trackIndex: number;
+  readonly indicatorIndex: number;
+}
+
 function positiveModulo(value: number, divisor: number): number {
   return ((value % divisor) + divisor) % divisor;
 }
@@ -19,37 +24,95 @@ function routeCategoryIndex(search: string): number {
   return index < 0 ? 0 : index;
 }
 
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 export function BottomNavigation() {
   const location = useLocation();
   const navigate = useNavigate();
   const isLibraryRoute = location.pathname === '/library';
   const selectedRouteIndex = routeCategoryIndex(location.search);
+  const selectedCategory = MUSIC_CATEGORY_ITEMS[selectedRouteIndex];
+  const initialIndicatorIndex = isLibraryRoute ? 1 : location.pathname === '/search' ? 4 : 0;
   const [position, setPosition] = useState(
     () => CENTER_COPY_START + (isLibraryRoute ? selectedRouteIndex : 0),
   );
+  const [indicatorIndex, setIndicatorIndex] = useState(initialIndicatorIndex);
   const [isRebasing, setIsRebasing] = useState(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const suppressNextClick = useRef(false);
+  const pendingCategorySelection = useRef<PendingCategorySelection | null>(null);
 
   const homeItem = NAVIGATION_ITEMS.find((item) => item.id === 'home' && item.visible);
   const searchItem = NAVIGATION_ITEMS.find((item) => item.id === 'search' && item.visible);
 
+  // Keep direct links, refreshes, browser history and in-app routes in sync.
+  // A click-driven category change is handled in two coordinated motion stages below.
   useEffect(() => {
-    if (!isLibraryRoute || positiveModulo(position, CATEGORY_COUNT) === selectedRouteIndex) return;
+    if (pendingCategorySelection.current) return;
 
-    const frame = window.requestAnimationFrame(() => {
-      setIsRebasing(true);
-      setPosition(CENTER_COPY_START + selectedRouteIndex);
-      window.requestAnimationFrame(() => setIsRebasing(false));
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [isLibraryRoute, position, selectedRouteIndex]);
+    if (isLibraryRoute) {
+      const currentCategoryIndex = positiveModulo(position, CATEGORY_COUNT);
+      if (currentCategoryIndex !== selectedRouteIndex) {
+        const forwardDistance = positiveModulo(
+          selectedRouteIndex - currentCategoryIndex,
+          CATEGORY_COUNT,
+        );
+        const shortestDistance = forwardDistance <= CATEGORY_COUNT / 2
+          ? forwardDistance
+          : forwardDistance - CATEGORY_COUNT;
+        setPosition(position + shortestDistance);
+      }
+      setIndicatorIndex(1);
+      return;
+    }
+
+    setIndicatorIndex(location.pathname === '/search' ? 4 : 0);
+  }, [isLibraryRoute, location.pathname, location.search, position, selectedRouteIndex]);
 
   const openCategoryAt = (trackIndex: number) => {
     const category = MUSIC_CATEGORY_ITEMS[positiveModulo(trackIndex, CATEGORY_COUNT)];
     if (!category) return;
-    setPosition(trackIndex);
+
+    const visibleSlot = Math.max(0, Math.min(2, trackIndex - position));
+    const destinationIndicatorIndex = 1 + visibleSlot;
+
+    if (
+      isLibraryRoute
+      && positiveModulo(position, CATEGORY_COUNT) === selectedRouteIndex
+      && visibleSlot === 0
+    ) {
+      return;
+    }
+
+    if (prefersReducedMotion() || destinationIndicatorIndex === indicatorIndex) {
+      pendingCategorySelection.current = null;
+      setPosition(trackIndex);
+      setIndicatorIndex(1);
+    } else {
+      pendingCategorySelection.current = {
+        trackIndex,
+        indicatorIndex: destinationIndicatorIndex,
+      };
+      setIndicatorIndex(destinationIndicatorIndex);
+    }
+
     navigate('/library?type=' + category.id);
+  };
+
+  const handleIndicatorTransitionEnd = (event: TransitionEvent<HTMLSpanElement>) => {
+    if (event.target !== event.currentTarget || event.propertyName !== 'transform') return;
+
+    const pending = pendingCategorySelection.current;
+    if (!pending || pending.indicatorIndex !== indicatorIndex) return;
+
+    // Once the spotlight reaches the clicked category, slide the category strip
+    // underneath it and bring the same indicator back to the leftmost category slot.
+    pendingCategorySelection.current = null;
+    setPosition(pending.trackIndex);
+    setIndicatorIndex(1);
   };
 
   const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
@@ -74,11 +137,14 @@ export function BottomNavigation() {
     const nextPosition = position + (deltaX < 0 ? 1 : -1);
     const category = MUSIC_CATEGORY_ITEMS[positiveModulo(nextPosition, CATEGORY_COUNT)];
     if (!category) return;
+
+    pendingCategorySelection.current = null;
     setPosition(nextPosition);
+    setIndicatorIndex(1);
     navigate('/library?type=' + category.id);
   };
 
-  const handleTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
+  const handleTrackTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || event.propertyName !== 'transform') return;
     if (position >= CENTER_COPY_START && position < CENTER_COPY_START + CATEGORY_COUNT) return;
 
@@ -89,42 +155,55 @@ export function BottomNavigation() {
 
   return (
     <nav className="bottom-navigation" aria-label="Main navigation">
+      <span
+        className="bottom-navigation__indicator"
+        data-testid="liquid-navigation-indicator"
+        data-active-index={indicatorIndex}
+        aria-hidden="true"
+        style={{ transform: 'translate3d(' + indicatorIndex * 100 + '%, 0, 0)' }}
+        onTransitionEnd={handleIndicatorTransitionEnd}
+      />
+
       {homeItem ? (
         <NavLink
           to={homeItem.to}
           end
+          aria-label={homeItem.label}
           className={({ isActive }) =>
             'bottom-navigation__destination' + (isActive ? ' is-active' : '')
           }
+          onClick={() => {
+            pendingCategorySelection.current = null;
+            setIndicatorIndex(0);
+          }}
         >
-          <homeItem.icon size={17} strokeWidth={1.8} aria-hidden="true" />
-          <span>{homeItem.label}</span>
+          <homeItem.icon size={20} strokeWidth={1.9} aria-hidden="true" />
         </NavLink>
       ) : <span />}
 
       <div
-        className={'category-navigation' + (isLibraryRoute ? ' is-category-active' : '')}
+        className="category-navigation"
         role="group"
         aria-label="Music categories"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={() => { touchStart.current = null; }}
       >
-        <span className="category-navigation__indicator" aria-hidden="true" />
         <div
           className={'category-navigation__track' + (isRebasing ? ' is-rebasing' : '')}
           style={{ transform: 'translate3d(-' + (position * 100 / (CATEGORY_COUNT * 3)) + '%, 0, 0)' }}
-          onTransitionEnd={handleTransitionEnd}
+          onTransitionEnd={handleTrackTransitionEnd}
         >
           {TRACK_ITEMS.map((category, index) => {
             const Icon = category.icon;
             const isVisible = index >= position && index < position + 3;
-            const isActive = isLibraryRoute && index === position;
+            const isActive = isLibraryRoute && isVisible && category.id === selectedCategory?.id;
             return (
               <button
                 key={index}
                 className={'category-navigation__item' + (isActive ? ' is-active' : '')}
                 type="button"
+                aria-label={category.label}
                 aria-hidden={!isVisible}
                 aria-current={isActive ? 'page' : undefined}
                 tabIndex={isVisible ? 0 : -1}
@@ -136,8 +215,7 @@ export function BottomNavigation() {
                   openCategoryAt(index);
                 }}
               >
-                <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
-                <span>{category.label}</span>
+                <Icon size={20} strokeWidth={1.9} aria-hidden="true" />
               </button>
             );
           })}
@@ -147,12 +225,16 @@ export function BottomNavigation() {
       {searchItem ? (
         <NavLink
           to={searchItem.to}
+          aria-label={searchItem.label}
           className={({ isActive }) =>
             'bottom-navigation__destination' + (isActive ? ' is-active' : '')
           }
+          onClick={() => {
+            pendingCategorySelection.current = null;
+            setIndicatorIndex(4);
+          }}
         >
-          <searchItem.icon size={17} strokeWidth={1.8} aria-hidden="true" />
-          <span>{searchItem.label}</span>
+          <searchItem.icon size={20} strokeWidth={1.9} aria-hidden="true" />
         </NavLink>
       ) : <span />}
     </nav>
