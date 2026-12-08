@@ -844,7 +844,7 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private onPlaying = (): void => {
-    if (!this.isActiveMediaReady()) return;
+    if (this.audio.paused || !this.isActiveMediaReady()) return;
     this.update({ status: 'playing', isBuffering: false, error: null });
     const trackId = this.state.currentTrackId;
     if (trackId && this.historyTrackId !== trackId) {
@@ -876,7 +876,7 @@ export class WebPlaybackService implements PlaybackService {
   };
 
   private onEnded = (): void => {
-    if (!this.isActiveMediaReady()) return;
+    if (!this.audio.ended || !this.isActiveMediaReady()) return;
     const endedTrackId = this.state.currentTrackId;
     const generation = this.loadGeneration;
     if (this.sleepStopAfterTrack) {

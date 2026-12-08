@@ -100,12 +100,12 @@ describe('NowPlayingScreen', () => {
     render(<NowPlayingScreen />);
 
     expect(screen.getByRole('button', { name: 'More controls' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('playback-speed')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Speed')).not.toBeInTheDocument();
     expect(screen.queryByRole('slider', { name: 'Volume' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
 
-    expect(screen.getByLabelText('playback-speed')).toBeInTheDocument();
+    expect(screen.getByLabelText('Speed')).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Volume' })).toBeInTheDocument();
     expect(screen.getByLabelText('Remember position for each track')).toBeInTheDocument();
   });

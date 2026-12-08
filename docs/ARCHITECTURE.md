@@ -98,6 +98,8 @@ When playback begins, the engine fetches only the StoredAudioSource record keyed
 
 The temporary audio URL is revoked when a different track replaces it and when the service is disposed. There is no per-track audio element. The audio source is not uploaded or added to the service-worker cache. The engine saves position checkpoints to resume, starts local history only after the browser reports actual playback, and writes measured listening time to history. Listening duration is accumulated from real audio time updates and flushed on pause, track change, completion and service disposal; resuming a paused track does not create a second play event.
 
+Track changes use a monotonically increasing load generation and the active object URL as the media identity. Selecting a new track immediately publishes its ID and clears position/duration before any asynchronous source lookup. Timeline and transport events are accepted only for the current source after it reaches HAVE_METADATA; cached tag duration is not used as the active playback duration. This prevents late metadata/time/error/ended events from a previous source from overwriting the new track's display. Seeking is disabled until the active source's metadata is ready.
+
 The Now Playing screen reads embedded artwork from the existing artwork store. A small local canvas sample derives its ambient colour; no artwork is sent to a remote service. Motion uses existing CSS tokens and reduced-motion preferences. Sleep countdowns and track-end timers are in-memory timers and are cancelled when the app service is disposed; they are not guaranteed to survive a browser process kill.
 
 ## Browser playback compatibility

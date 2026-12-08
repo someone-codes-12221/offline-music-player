@@ -53,6 +53,7 @@ interface TestAudio extends HTMLAudioElement {
   setMetadata(durationSeconds: number): void;
   setPosition(seconds: number): void;
   dispatchStaleMetadata(durationSeconds: number): void;
+  dispatchEnded(): void;
 }
 
 function createAudio(autoMetadata = true): TestAudio {
@@ -102,6 +103,10 @@ function createAudio(autoMetadata = true): TestAudio {
     readyState = 0;
     audio.dispatchEvent(new Event('loadedmetadata'));
     audio.dispatchEvent(new Event('durationchange'));
+  };
+  audio.dispatchEnded = () => {
+    ended = true;
+    audio.dispatchEnded();
   };
 
   audio.play = vi.fn(async () => {
@@ -230,6 +235,14 @@ describe('WebPlaybackService', () => {
     audio.setMetadata(420);
     expect(service.getState().durationMs).toBe(420_000);
     expect(service.getState().positionMs).toBe(0);
+
+    const toPreviousShort = service.skipToPrevious();
+    expect(service.getState().currentTrackId).toBe(shortTrack.id);
+    expect(service.getState().positionMs).toBe(0);
+    expect(service.getState().durationMs).toBe(0);
+    await toPreviousShort;
+    audio.setMetadata(30);
+    expect(service.getState().durationMs).toBe(30_000);
   });
 
   it('keeps rapid Next presses moving from the latest selected track', async () => {
@@ -509,22 +522,22 @@ describe('WebPlaybackService', () => {
     await service.initialize();
     await service.playContext([firstTrack, secondTrack], firstTrack.id);
 
-    audio.dispatchEvent(new Event('ended'));
+    audio.dispatchEnded();
     await waitFor(() => expect(service?.getState().currentTrackId).toBe(secondTrack.id));
 
     service.setRepeatMode('all');
-    audio.dispatchEvent(new Event('ended'));
+    audio.dispatchEnded();
     await waitFor(() => expect(service?.getState().currentTrackId).toBe(firstTrack.id));
 
     service.setRepeatMode('one');
     const callsBeforeRepeat = vi.mocked(audio.play).mock.calls.length;
-    audio.dispatchEvent(new Event('ended'));
+    audio.dispatchEnded();
     expect(service.getState().currentTrackId).toBe(firstTrack.id);
     expect(vi.mocked(audio.play).mock.calls.length).toBe(callsBeforeRepeat + 1);
 
     await service.playQueuedTrack(secondTrack.id);
     service.setRepeatMode('off');
-    audio.dispatchEvent(new Event('ended'));
+    audio.dispatchEnded();
     await waitFor(() => expect(service?.getState().status).toBe('paused'));
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
   });
