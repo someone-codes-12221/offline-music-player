@@ -64,7 +64,7 @@ export function LyricsExperience() {
   const navigate = useNavigate();
   const [tracks, setTracks] = useState<LibraryTrack[]>([]);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
-  const selectionPinned = useRef(false);
+  const [selectionPinned, setSelectionPinned] = useState(false);
   const [lyrics, setLyrics] = useState<TrackLyricsRecord | null>(null);
   const [loadedLyricsTrackId, setLoadedLyricsTrackId] = useState<string | null>(null);
   const [editorValue, setEditorValue] = useState('');
@@ -108,7 +108,7 @@ export function LyricsExperience() {
     return () => { active = false; };
   }, []);
 
-  const effectiveTrackId = selectionPinned.current
+  const effectiveTrackId = selectionPinned
     ? selectedTrackId
     : currentTrack?.id ?? selectedTrackId ?? tracks[0]?.id ?? null;
 
@@ -213,14 +213,14 @@ export function LyricsExperience() {
   const lyricsReady = loadedLyricsTrackId === effectiveTrackId;
 
   const changeTrack = (id: string) => {
-    selectionPinned.current = true;
+    setSelectionPinned(true);
     setSelectedTrackId(id || null);
     setEditorOpen(false);
     setMessage('');
   };
 
   const followPlayingTrack = () => {
-    selectionPinned.current = false;
+    setSelectionPinned(false);
     setSelectedTrackId(currentTrack?.id ?? null);
     setEditorOpen(false);
   };
