@@ -9,7 +9,7 @@ import {
   type VisualizerStyle,
 } from '../../types/experience';
 import { getExperiencePresets, getExperienceSettings, saveExperiencePreset, saveExperienceSettings, deleteExperiencePreset } from '../../services/experience/experienceStore';
-import { makePresetId, VISUALIZER_PRESETS, isCustomPreset } from './presets';
+import { makePresetId, VISUALIZER_PRESETS } from './presets';
 import { VisualizerCanvas } from './VisualizerCanvas';
 import './experience.css';
 
@@ -32,6 +32,7 @@ export function VisualizerStudio() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [settings, setSettings] = useState<VisualizerSettings>(DEFAULT_VISUALIZER_SETTINGS);
+  const [visualEffectsEnabled, setVisualEffectsEnabled] = useState(true);
   const [customPresets, setCustomPresets] = useState<ExperiencePreset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState('atmospheric');
   const [presetName, setPresetName] = useState('');
@@ -47,9 +48,10 @@ export function VisualizerStudio() {
     void Promise.all([getExperienceSettings(), getExperiencePresets()]).then(([saved, presets]) => {
       if (!active) return;
       setSettings(saved.visualizer);
+      setVisualEffectsEnabled(saved.visualEffectsEnabled);
       setCustomPresets(presets);
       const requestedSettings = searchParams.get('view') === 'settings';
-      setSelectedPresetId(requestedSettings ? 'custom-current' : 'atmospheric');
+      setSelectedPresetId(requestedSettings ? '' : 'atmospheric');
       setLoading(false);
     }).catch((error: unknown) => {
       if (active) {
@@ -165,8 +167,6 @@ export function VisualizerStudio() {
   };
 
   const selectedCustom = customPresets.some((preset) => preset.id === selectedPresetId && preset.kind === 'visualizer');
-  const liveReady = Boolean(analyser) && state.status === 'playing';
-
   if (loading) return <div className="experience-page"><p className="eyebrow">VISUALIZER STUDIO</p><p>Opening your local visual settings…</p></div>;
 
   return (
@@ -180,7 +180,7 @@ export function VisualizerStudio() {
       </header>
 
       <div className="visualizer-stage">
-        {settings.enabled && settings.visualEffectsEnabled !== false ? (
+        {settings.enabled && visualEffectsEnabled ? (
           <VisualizerCanvas analyser={analyser} style={settings.style} settings={settings} playing={state.status === 'playing'} artworkId={currentTrack?.artworkId} />
         ) : (
           <div className="visualizer-stage__empty"><Sparkles size={28} /><strong>Visual effects are disabled</strong><span>Turn them back on in the controls below.</span></div>
@@ -216,6 +216,11 @@ export function VisualizerStudio() {
           <div><p className="eyebrow">SHAPE THE RESPONSE</p><h2>Presentation</h2></div>
           <label className="experience-switch"><input type="checkbox" checked={settings.enabled} onChange={(event) => void updateSettings({ enabled: event.target.checked })} /><span>Visuals on</span></label>
         </div>
+        <label className="experience-check-row"><input type="checkbox" checked={visualEffectsEnabled} onChange={(event) => {
+          const enabled = event.target.checked;
+          setVisualEffectsEnabled(enabled);
+          void getExperienceSettings().then((experience) => saveExperienceSettings({ ...experience, visualEffectsEnabled: enabled })).catch((error: unknown) => setMessage(errorText(error)));
+        }} /><span>Allow all visual effects</span></label>
 
         <div className="experience-field-grid">
           <label className="experience-field"><span>Visualizer</span><select value={settings.style} onChange={(event) => void updateSettings({ style: event.target.value as VisualizerStyle })}>
