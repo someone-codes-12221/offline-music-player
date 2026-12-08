@@ -72,4 +72,40 @@ describe('HomePage', () => {
     });
     expect(screen.getByText('North Window')).toBeInTheDocument();
   });
+
+  it('keeps Home track rows and dates shrinkable at a narrow phone width', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 });
+
+    const longTrack: Track = {
+      id: 'narrow-track',
+      uri: 'local:narrow-track',
+      title: 'An unusually long track title that must truncate instead of widening the page',
+      artistIds: [],
+      addedAt: '2026-12-08T00:00:00.000Z',
+      lastPlayedAt: '2026-12-08T00:00:00.000Z',
+      playCount: 12,
+    };
+
+    try {
+      const { container } = render(
+        <MemoryRouter><HomePage tracks={[longTrack]} /></MemoryRouter>,
+      );
+      const addedRow = container.querySelector('.track-row--added');
+      const details = addedRow?.querySelector('.track-row__details');
+      const title = details?.querySelector('h3');
+      const date = addedRow?.querySelector('time');
+
+      expect(addedRow).not.toBeNull();
+      expect(getComputedStyle(addedRow!).minWidth).toBe('0px');
+      expect(getComputedStyle(details!).minWidth).toBe('0px');
+      expect(getComputedStyle(title!).textOverflow).toBe('ellipsis');
+      expect(getComputedStyle(date!).minWidth).toBe('0px');
+      expect(date?.textContent?.trim()).not.toBe('');
+      expect(getComputedStyle(container.querySelector('.recent-carousel')!).overflowX).toBe('auto');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
 });
