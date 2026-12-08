@@ -87,7 +87,7 @@ describe('local IndexedDB library', () => {
     legacy.close();
 
     const migrated = await openLibraryDatabase();
-    expect(migrated.version).toBe(3);
+    expect(migrated.version).toBe(4);
     expect((await migrated.get('tracks', track.id))?.title).toBe('Midnight Signal');
     expect(migrated.objectStoreNames.contains('artwork')).toBe(true);
     expect(migrated.objectStoreNames.contains('preferences')).toBe(true);
@@ -95,6 +95,9 @@ describe('local IndexedDB library', () => {
     expect(migrated.objectStoreNames.contains('history')).toBe(true);
     expect(migrated.objectStoreNames.contains('resume')).toBe(true);
     expect(migrated.objectStoreNames.contains('playbackOptions')).toBe(true);
+    expect(migrated.objectStoreNames.contains('experienceSettings')).toBe(true);
+    expect(migrated.objectStoreNames.contains('experiencePresets')).toBe(true);
+    expect(migrated.objectStoreNames.contains('lyrics')).toBe(true);
   });
 
   it('normalizes duplicate preference IDs before persistence', async () => {
