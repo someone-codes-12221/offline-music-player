@@ -192,7 +192,7 @@ describe('BottomNavigation', () => {
     }
   });
 
-  it('handles rapid direction reversals and tap selection without waiting for track transition events', () => {
+  it('handles rapid direction reversals and tap selection without waiting for track transition events', async () => {
     const { container } = renderNavigation('/library?type=songs');
     const viewport = container.querySelector('.category-navigation');
     const swipe = (startX: number, endX: number) => {
@@ -211,6 +211,7 @@ describe('BottomNavigation', () => {
     expect(visibleCategoryLabels(container)).toEqual(['Songs', 'Albums', 'Artists']);
 
     for (let step = 0; step < 12; step += 1) swipe(240, 160);
+    await new Promise((resolve) => window.setTimeout(resolve, 1));
     const visibleBeforeTap = visibleCategoryLabels(container);
     const target = visibleBeforeTap[2]!;
     fireEvent.click(screen.getByRole('button', { name: target }));
