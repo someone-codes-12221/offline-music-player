@@ -8,13 +8,19 @@ function CurrentRoute() {
   return <output data-testid="current-route">{location.pathname + location.search}</output>;
 }
 
+function LibraryDestination() {
+  const location = useLocation();
+  const section = new URLSearchParams(location.search).get('type') ?? 'songs';
+  return <p data-testid="library-section">{section}</p>;
+}
+
 function renderNavigation(initialEntry = '/') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <BottomNavigation />
       <Routes>
         <Route path="/" element={<p>Home destination</p>} />
-        <Route path="/library" element={<p>Library destination</p>} />
+        <Route path="/library" element={<LibraryDestination />} />
         <Route path="/search" element={<p>Search destination</p>} />
       </Routes>
       <CurrentRoute />
