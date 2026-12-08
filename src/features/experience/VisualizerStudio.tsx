@@ -179,7 +179,7 @@ export function VisualizerStudio() {
         </button>
       </header>
 
-      <div className="visualizer-stage">
+      <div className={'visualizer-stage visualizer-stage--' + settings.background}>
         {settings.enabled && visualEffectsEnabled ? (
           <VisualizerCanvas analyser={analyser} style={settings.style} settings={settings} playing={state.status === 'playing'} artworkId={currentTrack?.artworkId} />
         ) : (
