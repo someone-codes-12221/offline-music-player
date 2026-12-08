@@ -49,8 +49,9 @@ describe('local lyrics parsing', () => {
     expect(parsed.invalidTimestamps).toBe(1);
     expect(parsed.lines).toEqual([
       { timeMs: 2000, text: '' },
-      { timeMs: null, text: '[00:99.00]Invalid time' },
+      { timeMs: null, text: 'Invalid time' },
       { timeMs: null, text: 'An untimed note' },
+      { timeMs: null, text: '' },
     ]);
   });
 
