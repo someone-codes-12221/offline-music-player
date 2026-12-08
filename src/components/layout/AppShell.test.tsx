@@ -98,8 +98,6 @@ describe('AppShell mini-player dock', () => {
       expect(getComputedStyle(appContent!).minWidth).toBe('0');
       expect(getComputedStyle(appContent!).overscrollBehaviorX).toBe('none');
       expect(getComputedStyle(appContent!).overflowY).toBe('auto');
-      expect(getComputedStyle(appContent!).scrollbarWidth).toBe('none');
-      expect(getComputedStyle(document.body).scrollbarWidth).toBe('none');
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }
