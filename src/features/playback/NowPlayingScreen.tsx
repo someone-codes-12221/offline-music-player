@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   ArrowDown, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
   Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
-  Volume2, VolumeX, X,
+  Volume2, VolumeX, X, AudioLines, Sparkles,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
 import { getArtwork, setTrackFavourite } from '../../services/library/database';
+import { getExperienceSettings } from '../../services/experience/experienceStore';
+import type { ExperienceSettings } from '../../types/experience';
+import { VisualizerCanvas } from '../experience/VisualizerCanvas';
 import { usePlayback } from './PlaybackContext';
 import type { LibraryTrack } from '../../types/library';
 import type { RepeatMode, ShuffleMode } from '../../types/music';
@@ -27,6 +31,11 @@ export function NowPlayingScreen() {
   const {
     service, state, currentTrack, queueTracks, options, nowPlayingOpen, closeNowPlaying,
   } = usePlayback();
+  const navigate = useNavigate();
+  const [experienceSettings, setExperienceSettings] = useState<ExperienceSettings | null>(null);
+  const [compactAnalyser, setCompactAnalyser] = useState<AnalyserNode | null>(null);
+  const [compactVisualizerOpen, setCompactVisualizerOpen] = useState(false);
+  const [experienceMessage, setExperienceMessage] = useState('');
   const [showQueue, setShowQueue] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
@@ -43,6 +52,17 @@ export function NowPlayingScreen() {
     : false;
   const activeTrackId = currentTrack?.id;
   const activeArtworkId = currentTrack?.artworkId;
+
+  useEffect(() => {
+    let active = true;
+    if (!nowPlayingOpen) return () => { active = false; };
+    void getExperienceSettings().then((settings) => {
+      if (active) setExperienceSettings(settings);
+    }).catch(() => {
+      if (active) setExperienceMessage('Visual experience settings could not be loaded.');
+    });
+    return () => { active = false; };
+  }, [nowPlayingOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,6 +152,22 @@ export function NowPlayingScreen() {
     setShowAdvanced(false);
     setShowSleep(false);
     setShowQueue((value) => !value);
+  };
+  const openExperience = (path: '/visualizer' | '/lyrics' | '/visualizer?view=settings') => {
+    closeNowPlaying();
+    navigate(path);
+  };
+  const toggleCompactVisualizer = async () => {
+    if (compactVisualizerOpen) {
+      setCompactVisualizerOpen(false);
+      return;
+    }
+    const analyser = await service.resumeAudioAnalysis().catch(() => null);
+    setCompactAnalyser(analyser);
+    setCompactVisualizerOpen(true);
+    setExperienceMessage(analyser
+      ? ''
+      : 'This browser cannot provide live audio analysis. Playback is not affected.');
   };
 
   return (
@@ -292,6 +328,36 @@ export function NowPlayingScreen() {
                   <X size={17} />
                 </button>
               </div>
+              <div className="playback-experience-entry" aria-label="Music experiences">
+                <button type="button" onClick={() => openExperience('/visualizer')}>
+                  <AudioLines size={15} /><span>Visualizer Studio</span>
+                </button>
+                <button type="button" onClick={() => openExperience('/lyrics')}>
+                  <Sparkles size={15} /><span>Animated Lyrics</span>
+                </button>
+                <button type="button" onClick={() => openExperience('/visualizer?view=settings')}>
+                  <SlidersHorizontal size={15} /><span>Visual settings</span>
+                </button>
+              </div>
+              {experienceSettings?.visualizer.showInNowPlaying && experienceSettings.visualEffectsEnabled ? (
+                <div className="playback-compact-visualizer">
+                  <button type="button" className="playback-compact-visualizer__toggle" onClick={() => void toggleCompactVisualizer()} aria-expanded={compactVisualizerOpen}>
+                    <AudioLines size={15} /> {compactVisualizerOpen ? 'Hide compact visualizer' : 'Show compact visualizer'}
+                  </button>
+                  {compactVisualizerOpen ? (
+                    compactAnalyser ? (
+                      <VisualizerCanvas
+                        analyser={compactAnalyser}
+                        style={experienceSettings.visualizer.style}
+                        settings={experienceSettings.visualizer}
+                        playing={state.status === 'playing'}
+                        artworkId={currentTrack.artworkId}
+                        compact
+                      />
+                    ) : <p className="experience-status">Live audio analysis is not available in this browser.</p>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="playback-tool-row">
                 <label htmlFor="playback-speed">Speed</label>
                 <select
@@ -384,6 +450,7 @@ export function NowPlayingScreen() {
                 />
                 Remember position for each track
               </label>
+              {experienceMessage ? <p className="experience-status" role="status">{experienceMessage}</p> : null}
               <p className="playback-limits-note">
                 Crossfade is unavailable in the browser engine. Gapless playback cannot be guaranteed.
               </p>
