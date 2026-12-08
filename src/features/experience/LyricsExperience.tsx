@@ -351,7 +351,9 @@ export function LyricsExperience() {
     '--lyrics-line-spacing': settings.lineSpacing,
     '--lyrics-text-color': settings.textColor,
     '--lyrics-highlight-color': settings.highlightColor,
-    '--lyrics-transition': settings.animationSpeed + 's',
+    '--lyrics-transition': Math.max(0.2, 1 / settings.animationSpeed) + 's',
+    '--lyrics-transition-distance': (24 * settings.transitionIntensity) + 'px',
+    '--lyrics-transition-blur': (8 * settings.transitionIntensity) + 'px',
     '--lyrics-transition-intensity': settings.transitionIntensity,
     '--lyrics-artwork-image': artworkBackground?.trackId === effectiveTrackId ? 'url("' + artworkBackground.url + '")' : 'none',
     '--lyrics-font-family': settings.fontFamily === 'display' ? 'var(--font-display)' : settings.fontFamily === 'serif' ? 'Georgia, serif' : settings.fontFamily === 'mono' ? 'var(--font-mono)' : 'var(--font-ui)',
@@ -360,7 +362,7 @@ export function LyricsExperience() {
   if (loading) return <div className="experience-page"><p className="eyebrow">ANIMATED LYRICS</p><p>Opening your local lyric library…</p></div>;
 
   return (
-    <section className={'experience-page lyrics-experience lyrics-style--' + settings.style + ' lyrics-background--' + settings.background} style={style}>
+    <section className={'experience-page lyrics-experience lyrics-style--' + settings.style + ' lyrics-background--' + settings.background + ' lyrics-position--' + settings.position + (settings.effects ? '' : ' lyrics-effects-off')} style={style}>
       <div className="lyrics-audio-glow" ref={audioGlowRef} aria-hidden="true" />
       <header className="experience-header lyrics-experience__header">
         <button type="button" className="experience-back" onClick={() => navigate(-1)} aria-label="Go back"><ArrowLeft size={19} /></button>
