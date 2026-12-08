@@ -132,6 +132,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
   overflow-x: clip;
   overflow-y: auto;
   overscroll-behavior-x: none;
+  touch-action: manipulation;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   padding-block: 20px 34px;
@@ -160,7 +161,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
   z-index: 5;
   flex: 0 0 auto;
   min-width: 0;
-  max-width: calc(100% + 2 * var(--content-gutter));
+  max-width: calc(100% + var(--content-gutter) + var(--content-gutter));
   margin-inline: calc(-1 * var(--content-gutter));
   padding: 0 var(--content-gutter) calc(env(safe-area-inset-bottom, 0px) + 8px);
   background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--color-background) 93%, transparent) 22%, var(--color-background) 100%);
