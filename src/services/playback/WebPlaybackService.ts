@@ -337,7 +337,8 @@ export class WebPlaybackService {
       await this.seek(0);
       return;
     }
-    await this.activateTrack(this.state.queueTrackIds[previousIndex], true, true);
+    const previousTrackId = this.state.queueTrackIds[previousIndex];
+    if (previousTrackId) await this.activateTrack(previousTrackId, true, true);
   }
 
   async setShuffleMode(mode: ShuffleMode): Promise<void> {
@@ -629,11 +630,13 @@ export class WebPlaybackService {
     const currentIndex = this.state.queueTrackIds.indexOf(this.state.currentTrackId);
     const nextIndex = currentIndex + 1;
     if (nextIndex < this.state.queueTrackIds.length) {
-      await this.activateTrack(this.state.queueTrackIds[nextIndex], userInitiated, true);
+      const nextTrackId = this.state.queueTrackIds[nextIndex];
+      if (nextTrackId) await this.activateTrack(nextTrackId, userInitiated, true);
       return;
     }
     if (this.state.repeatMode === 'all' && this.state.queueTrackIds.length > 0) {
-      await this.activateTrack(this.state.queueTrackIds[0], userInitiated, true);
+      const firstTrackId = this.state.queueTrackIds[0];
+      if (firstTrackId) await this.activateTrack(firstTrackId, userInitiated, true);
       return;
     }
     this.audio.pause();

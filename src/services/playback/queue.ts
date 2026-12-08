@@ -13,11 +13,21 @@ export function shuffleUpcoming(
   const result = [...trackIds];
   for (let index = result.length - 1; index > 0; index -= 1) {
     const other = Math.floor(random() * (index + 1));
-    [result[index], result[other]] = [result[other], result[index]];
+    const current = result[index];
+    const replacement = result[other];
+    if (current !== undefined && replacement !== undefined) {
+      result[index] = replacement;
+      result[other] = current;
+    }
   }
   if (result.length > 1 && previousTrackId && result[0] === previousTrackId) {
     const replacement = result.findIndex((id) => id !== previousTrackId);
-    if (replacement > 0) [result[0], result[replacement]] = [result[replacement], result[0]];
+    const first = result[0];
+    const next = replacement > 0 ? result[replacement] : undefined;
+    if (replacement > 0 && first !== undefined && next !== undefined) {
+      result[0] = next;
+      result[replacement] = first;
+    }
   }
   return result;
 }
@@ -63,6 +73,6 @@ export function moveQueueItem(items: string[], fromId: string, toId: string): st
   if (from < 0 || to < 0 || from === to) return [...items];
   const result = [...items];
   const [item] = result.splice(from, 1);
-  result.splice(to, 0, item);
+  if (item !== undefined) result.splice(to, 0, item);
   return result;
 }

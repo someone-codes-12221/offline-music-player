@@ -480,7 +480,7 @@ export function LibraryPage() {
             </div>
 
             {activeSection === 'songs' ? (
-              visibleTracks.length ? <><div className="library-track-list">{visibleTracks.slice(0, listLimit).map(renderTrack)}</div>{visibleTracks.length > listLimit ? <button className="library-load-more" type="button" onClick={loadMore}>LOAD MORE TRACKS</button> : null}</>
+              visibleTracks.length ? <><div className="library-track-list">{visibleTracks.slice(0, listLimit).map((track) => renderTrack(track))}</div>{visibleTracks.length > listLimit ? <button className="library-load-more" type="button" onClick={loadMore}>LOAD MORE TRACKS</button> : null}</>
                 : <EmptyState icon={Music2} title="No songs yet" description="Add a music folder or import audio files to build your local collection." />
             ) : null}
 

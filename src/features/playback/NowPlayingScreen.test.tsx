@@ -16,6 +16,10 @@ const track = {
   album: 'Night Studies',
   artistIds: [],
   isFavourite: false,
+  fingerprint: 'now-track-fingerprint',
+  fileName: 'now-track.mp3',
+  format: 'mp3',
+  fileSize: 1024,
 } as LibraryTrack;
 
 const state: PlaybackState = {

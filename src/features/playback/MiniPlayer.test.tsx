@@ -29,6 +29,10 @@ const track = {
   album: 'Test album',
   artistIds: [],
   isFavourite: false,
+  fingerprint: 'test-track-fingerprint',
+  fileName: 'test-track.mp3',
+  format: 'mp3',
+  fileSize: 1024,
 } as LibraryTrack;
 
 describe('MiniPlayer', () => {
