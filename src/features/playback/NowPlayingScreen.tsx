@@ -5,10 +5,11 @@ import {
   Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
-import { getArtwork, loadLibrarySnapshot, setTrackFavourite } from '../../services/library/database';
+import { loadLibrarySnapshot, setTrackFavourite } from '../../services/library/database';
 import { usePlayback } from './PlaybackContext';
 import type { LibraryTrack } from '../../types/library';
 import type { RepeatMode, ShuffleMode } from '../../types/music';
+import { DEFAULT_ARTWORK_ACCENT, getArtworkAccent, type ArtworkAccent } from './artworkAccent';
 
 type PlayerView = 'album' | 'playing';
 
@@ -44,67 +45,33 @@ export function NowPlayingScreen() {
   const [customMinutes, setCustomMinutes] = useState('30');
   const [fadeSeconds, setFadeSeconds] = useState('0');
   const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [artworkPalettes, setArtworkPalettes] = useState<Record<string, string>>({});
+  const [artworkPalettes, setArtworkPalettes] = useState<Record<string, ArtworkAccent>>({});
   const [favouriteOverrides, setFavouriteOverrides] = useState<Record<string, boolean>>({});
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([]);
-  const palette = currentTrack
-    ? artworkPalettes[currentTrack.id] ?? 'rgba(126, 143, 129, 0.20)'
-    : 'rgba(126, 143, 129, 0.20)';
   const favourite = currentTrack
     ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite)
     : false;
-  const activeTrackId = currentTrack?.id;
   const activeArtworkId = currentTrack?.artworkId;
+  const palette = activeArtworkId
+    ? artworkPalettes[activeArtworkId] ?? DEFAULT_ARTWORK_ACCENT
+    : DEFAULT_ARTWORK_ACCENT;
 
   useEffect(() => {
     let cancelled = false;
-    let objectUrl: string | undefined;
-    if (!activeTrackId || !activeArtworkId) return () => { cancelled = true; };
-    void getArtwork(activeArtworkId).then((record) => {
-      if (!record || cancelled) return;
-      objectUrl = URL.createObjectURL(record.blob);
-      const image = new Image();
-      image.onload = () => {
-        if (cancelled) return;
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = 12;
-          canvas.height = 12;
-          const context = canvas.getContext('2d', { willReadFrequently: true });
-          if (!context) return;
-          context.drawImage(image, 0, 0, 12, 12);
-          const pixels = context.getImageData(0, 0, 12, 12).data;
-          let red = 0;
-          let green = 0;
-          let blue = 0;
-          let count = 0;
-          for (let index = 0; index < pixels.length; index += 4) {
-            red += pixels[index] ?? 0;
-            green += pixels[index + 1] ?? 0;
-            blue += pixels[index + 2] ?? 0;
-            count += 1;
-          }
-          const r = Math.round(red / count);
-          const g = Math.round(green / count);
-          const b = Math.round(blue / count);
-          setArtworkPalettes((previous) => ({
-            ...previous,
-            [activeTrackId]: 'rgba(' + r + ', ' + g + ', ' + b + ', 0.25)',
-          }));
-        } catch {
-          setArtworkPalettes((previous) => ({
-            ...previous,
-            [activeTrackId]: 'rgba(126, 143, 129, 0.20)',
-          }));
-        }
-      };
-      image.src = objectUrl;
+    if (!activeArtworkId) return () => { cancelled = true; };
+
+    // Artwork sampling is deliberately independent of the audio engine and never delays playback.
+    void getArtworkAccent(activeArtworkId).then((accent) => {
+      if (cancelled) return;
+      setArtworkPalettes((previous) => (
+        previous[activeArtworkId]
+          ? previous
+          : { ...previous, [activeArtworkId]: accent }
+      ));
     }).catch(() => undefined);
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [activeTrackId, activeArtworkId]);
+
+    return () => { cancelled = true; };
+  }, [activeArtworkId]);
 
   useEffect(() => {
     if (!nowPlayingOpen) return;
@@ -139,13 +106,24 @@ export function NowPlayingScreen() {
     return orderAlbumTracks(available);
   }, [currentTrack, libraryTracks, queueTracks]);
 
-  const progress = state.durationMs > 0
-    ? Math.min(100, Math.max(0, (state.positionMs / state.durationMs) * 100))
+  const timelineDurationMs = Number.isFinite(state.durationMs)
+    ? Math.max(0, state.durationMs)
+    : 0;
+  const timelinePositionMs = timelineDurationMs > 0 && Number.isFinite(state.positionMs)
+    ? Math.min(timelineDurationMs, Math.max(0, state.positionMs))
+    : 0;
+  const progress = timelineDurationMs > 0
+    ? (timelinePositionMs / timelineDurationMs) * 100
     : 0;
 
   if (!nowPlayingOpen || !currentTrack) return null;
 
-  const style = { '--player-artwork-glow': palette } as CSSProperties;
+  const style = {
+    '--player-artwork-accent-hue': palette.hue,
+    '--player-artwork-accent-saturation': palette.saturation + '%',
+    '--player-artwork-glow': 'hsl(' + palette.hue + ' ' + palette.saturation + '% 48% / 0.16)',
+    '--timeline-progress': progress + '%',
+  } as CSSProperties;
   const albumName = currentTrack.album || 'Unknown Album';
   const albumArtist = currentTrack.albumArtist || currentTrack.artist || 'Unknown Artist';
 
@@ -329,20 +307,20 @@ export function NowPlayingScreen() {
                   className="np-playing-artwork"
                 />
                 <div className="np-playing-artwork__shade" aria-hidden="true" />
-                <svg className="np-playing-progress" viewBox="0 0 360 270" preserveAspectRatio="none" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
-                  <path className="np-playing-progress__track" d="M 18 22 V 150 Q 180 246 342 150 V 22" />
+                <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                  <path className="np-playing-progress__track" d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20" />
                   <path
                     className="np-playing-progress__value"
-                    d="M 18 22 V 150 Q 180 246 342 150 V 22"
+                    d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20"
                     pathLength="100"
                     strokeDasharray="100"
                     strokeDashoffset={100 - progress}
                   />
                 </svg>
-                <div className="np-playing-artwork__time" aria-label={formatTime(state.positionMs) + ' elapsed'}>
-                  <span>{formatTime(state.positionMs)}</span>
+                <div className="np-playing-artwork__time" aria-label={formatTime(timelinePositionMs) + ' elapsed'}>
+                  <span>{formatTime(timelinePositionMs)}</span>
                   <i />
-                  <span>{formatTime(state.durationMs)}</span>
+                  <span>{formatTime(timelineDurationMs)}</span>
                 </div>
                 {state.isBuffering || state.status === 'loading'
                   ? <span className="now-playing-buffering">LOADING</span>
@@ -369,15 +347,15 @@ export function NowPlayingScreen() {
                 <input
                   type="range"
                   min="0"
-                  max={Math.max(state.durationMs, 1)}
+                  max={Math.max(timelineDurationMs, 1)}
                   step="250"
-                  value={Math.min(state.positionMs, state.durationMs)}
+                  value={timelinePositionMs}
                   aria-label="Track position"
-                  aria-valuetext={formatTime(state.positionMs) + ' of ' + formatTime(state.durationMs)}
-                  disabled={state.durationMs <= 0 || state.status === 'loading'}
+                  aria-valuetext={formatTime(timelinePositionMs) + ' of ' + formatTime(timelineDurationMs)}
+                  disabled={timelineDurationMs <= 0 || state.status === 'loading'}
                   onChange={(event) => void service.seek(Number(event.target.value))}
                 />
-                <div><span>{formatTime(state.positionMs)}</span><span>{formatTime(state.durationMs)}</span></div>
+                <div><span>{formatTime(timelinePositionMs)}</span><span>{formatTime(timelineDurationMs)}</span></div>
               </div>
 
               <div className="np-playing-controls">
