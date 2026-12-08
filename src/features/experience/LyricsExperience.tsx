@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, AudioLines, Lock, LockOpen, Pause, Play, SkipBack, SkipForward, Sparkles, Volume2 } from 'lucide-react';
 import { usePlayback } from '../playback/PlaybackContext';
-import { loadLibrarySnapshot } from '../../services/library/database';
+import { getArtwork, loadLibrarySnapshot } from '../../services/library/database';
 import type { LibraryTrack } from '../../types/library';
 import {
   DEFAULT_LYRICS_SETTINGS,
@@ -78,6 +78,7 @@ export function LyricsExperience() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [analysisMessage, setAnalysisMessage] = useState('');
+  const [artworkBackground, setArtworkBackground] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const audioGlowRef = useRef<HTMLDivElement>(null);
   const lastRandomTrack = useRef<string | null>(null);
@@ -199,6 +200,22 @@ export function LyricsExperience() {
   );
   const isCurrentTrack = Boolean(currentTrack && selectedTrackId === currentTrack.id);
   const currentIndex = lyrics?.synced && isCurrentTrack ? activeLyricIndex(lyrics.lines, state.positionMs) : -1;
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | undefined;
+    setArtworkBackground(null);
+    if (!selectedTrack?.artworkId) return () => { active = false; };
+    void getArtwork(selectedTrack.artworkId).then((record) => {
+      if (!record || !active) return;
+      objectUrl = URL.createObjectURL(record.blob);
+      setArtworkBackground(objectUrl);
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [selectedTrack?.artworkId]);
   const customLyricsPresets = customPresets.filter((preset): preset is Extract<ExperiencePreset, { kind: 'lyrics' }> => preset.kind === 'lyrics');
   const presetOptions = [
     ...LYRICS_PRESETS.map((preset) => ({ ...preset, kind: 'builtin' as const })),
@@ -336,6 +353,7 @@ export function LyricsExperience() {
     '--lyrics-highlight-color': settings.highlightColor,
     '--lyrics-transition': settings.animationSpeed + 's',
     '--lyrics-transition-intensity': settings.transitionIntensity,
+    '--lyrics-artwork-image': artworkBackground ? 'url("' + artworkBackground + '")' : 'none',
     '--lyrics-font-family': settings.fontFamily === 'display' ? 'var(--font-display)' : settings.fontFamily === 'serif' ? 'Georgia, serif' : settings.fontFamily === 'mono' ? 'var(--font-mono)' : 'var(--font-ui)',
   } as CSSProperties;
 
