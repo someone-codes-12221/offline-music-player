@@ -157,30 +157,47 @@ export class WebPlaybackService implements PlaybackService {
 
       let context: AudioContext | undefined;
       let source: MediaElementAudioSourceNode | undefined;
+      let analyser: AnalyserNode | undefined;
       try {
         context = new ContextConstructor();
-        const analyser = context.createAnalyser();
+
+        // Resume before creating a MediaElementAudioSourceNode. If browser
+        // policy blocks the context, the audio element still uses its native
+        // output path because it has not yet been routed into Web Audio.
+        if (context.state === 'suspended') await context.resume();
+        if (context.state !== 'running') {
+          await context.close().catch(() => undefined);
+          return null;
+        }
+
+        analyser = context.createAnalyser();
         analyser.fftSize = 2048;
         analyser.smoothingTimeConstant = 0.82;
         source = context.createMediaElementSource(this.audio);
-        // The only output path is source -> analyser -> destination. This keeps
-        // the original audio audible while exposing real frequency/time data.
+
+        // The only output path is source -> analyser -> destination. The same
+        // graph is reused for every visualizer and is never duplicated.
         source.connect(analyser);
         analyser.connect(context.destination);
         this.audioContext = context;
         this.mediaElementSource = source;
         this.audioAnalyser = analyser;
       } catch {
-        // If graph setup fails after the source node was created, reconnect it
-        // directly to the destination so analysis failure never silences music.
         if (source && context) {
+          // The element is now routed through Web Audio. Keep its sound alive
+          // by connecting that same source directly to the running destination.
           try {
             source.disconnect();
             source.connect(context.destination);
-          } catch { /* The browser may have already detached this node. */ }
+            this.audioContext = context;
+            this.mediaElementSource = source;
+          } catch {
+            await context.close().catch(() => undefined);
+          }
+          this.audioAnalysisFailed = true;
+        } else if (context) {
+          await context.close().catch(() => undefined);
         }
-        this.audioAnalysisFailed = true;
-        if (context) void context.close().catch(() => undefined);
         return null;
       }
     }
@@ -188,12 +205,7 @@ export class WebPlaybackService implements PlaybackService {
     const context = this.audioContext;
     const analyser = this.audioAnalyser;
     if (!context || !analyser) return null;
-    try {
-      if (context.state === 'suspended') await context.resume();
-      return context.state === 'running' ? analyser : null;
-    } catch {
-      return null;
-    }
+    return context.state === 'running' ? analyser : null;
   }
 
   subscribe = (listener: (state: PlaybackState) => void): (() => void) => {
