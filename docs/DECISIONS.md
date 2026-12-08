@@ -111,3 +111,17 @@
 ## D-025 — Flush measured listening sessions at lifecycle boundaries
 **Decision:** Accumulate listening duration from real audio time updates and flush the active session on pause, track changes, completion and service disposal. A pause/resume cycle remains one playback session.  
 **Reason:** Short listening sessions must not be lost between periodic writes, and play counts must not increase because a user resumes the same track.
+
+
+## D-026 — One optional analyser graph on the shared player
+
+**Decision:** Create the Web Audio graph lazily from the one existing audio element, once per playback service instance. Connect the source to one analyser and the analyser to the AudioContext destination. Do not add a second player, alternate output path or per-track source node. Request context resume only after an explicit user interaction.
+
+**Reason:** Real audio data is useful for visual presentation, but it must not change the normal sound path or compete with playback. Unsupported or blocked analysis is an honest unavailable state.
+
+## D-027 — Lyrics stay local and track-associated
+
+**Decision:** Keep embedded text exposed by the local metadata parser, imported LRC and user-provided plain text in a track-ID keyed IndexedDB store. Never scrape or fetch lyrics remotely. Timed LRC lines follow the existing playback position; plain text is presented as unsynchronised.
+
+**Reason:** Lyrics are personal library data. Their source, timing and relationship to the track should remain explicit and offline.
+
