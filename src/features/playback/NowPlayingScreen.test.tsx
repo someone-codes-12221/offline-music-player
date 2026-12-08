@@ -296,6 +296,24 @@ describe('NowPlayingScreen', () => {
       .toHaveAttribute('aria-valuenow', '0');
   });
 
+  it('clips the actual album artwork to the responsive U-shaped SVG mask', () => {
+    render(<NowPlayingScreen />);
+
+    const dialog = screen.getByRole('dialog', { name: 'Now playing' });
+    const artwork = screen.getByRole('img', { name: 'A Quiet Signal album artwork' });
+    const clipPath = dialog.querySelector('clipPath');
+    const maskPath = clipPath?.querySelector('path');
+    const clipReference = dialog.style.getPropertyValue('--player-artwork-clip-path');
+
+    expect(artwork).toHaveClass('np-playing-artwork');
+    expect(clipPath).toHaveAttribute('clipPathUnits', 'objectBoundingBox');
+    expect(clipReference).toMatch(/^url\(#now-playing-artwork-clip-/);
+    expect(clipPath?.id).toBe(clipReference.match(/#([^)]*)/)?.[1]);
+    expect(maskPath?.getAttribute('d')).toContain('C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444');
+    expect(dialog.querySelector('.np-playing-progress__track')?.getAttribute('d'))
+      .toContain('C 20 298 86 340 180 340');
+  });
+
   it('does not render when the screen is closed or no track is current', () => {
     mockedUsePlayback.mockReturnValue({
       service: service as unknown as ReturnType<typeof usePlayback>['service'],

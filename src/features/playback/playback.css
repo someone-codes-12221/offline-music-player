@@ -1211,3 +1211,13 @@
   }
 }
 
+/* Clip the artwork pixels and their shade to the same U-shaped silhouette as the progress path. */
+.np-playing-artwork {
+  clip-path: var(--player-artwork-clip-path, inset(0 round 17px 17px 64px 64px));
+}
+
+.np-playing-artwork__shade {
+  clip-path: var(--player-artwork-clip-path, inset(0 round 17px 17px 64px 64px));
+  border-radius: 0;
+}
+
