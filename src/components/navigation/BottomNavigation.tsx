@@ -53,23 +53,27 @@ export function BottomNavigation() {
   useEffect(() => {
     if (pendingCategorySelection.current) return;
 
-    if (isLibraryRoute) {
-      const currentCategoryIndex = positiveModulo(position, CATEGORY_COUNT);
-      if (currentCategoryIndex !== selectedRouteIndex) {
-        const forwardDistance = positiveModulo(
-          selectedRouteIndex - currentCategoryIndex,
-          CATEGORY_COUNT,
-        );
-        const shortestDistance = forwardDistance <= CATEGORY_COUNT / 2
-          ? forwardDistance
-          : forwardDistance - CATEGORY_COUNT;
-        setPosition(position + shortestDistance);
+    const frame = window.requestAnimationFrame(() => {
+      if (isLibraryRoute) {
+        const currentCategoryIndex = positiveModulo(position, CATEGORY_COUNT);
+        if (currentCategoryIndex !== selectedRouteIndex) {
+          const forwardDistance = positiveModulo(
+            selectedRouteIndex - currentCategoryIndex,
+            CATEGORY_COUNT,
+          );
+          const shortestDistance = forwardDistance <= CATEGORY_COUNT / 2
+            ? forwardDistance
+            : forwardDistance - CATEGORY_COUNT;
+          setPosition(position + shortestDistance);
+        }
+        setIndicatorIndex(1);
+        return;
       }
-      setIndicatorIndex(1);
-      return;
-    }
 
-    setIndicatorIndex(location.pathname === '/search' ? 4 : 0);
+      setIndicatorIndex(location.pathname === '/search' ? 4 : 0);
+    });
+
+    return () => window.cancelAnimationFrame(frame);
   }, [isLibraryRoute, location.pathname, location.search, position, selectedRouteIndex]);
 
   const openCategoryAt = (trackIndex: number) => {
