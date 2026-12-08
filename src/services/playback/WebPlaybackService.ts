@@ -85,6 +85,9 @@ export class WebPlaybackService implements PlaybackService {
   private mediaArtworkUrl?: string;
   private mediaSessionTrackId?: string;
   private loadedTrackId?: string;
+  private activeSourceUrl?: string;
+  private loadedTrackGeneration = 0;
+  private mediaMetadataReady = false;
   private sourceOrder: string[] = [];
   private loadGeneration = 0;
   private historyId?: string;
@@ -307,7 +310,7 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   async seek(positionMs: number): Promise<void> {
-    if (!this.state.currentTrackId || !Number.isFinite(positionMs)) return;
+    if (!this.state.currentTrackId || !Number.isFinite(positionMs) || !this.isActiveMediaReady()) return;
     const maximum = this.audio.duration && Number.isFinite(this.audio.duration)
       ? this.audio.duration
       : this.state.durationMs / 1000;
@@ -551,39 +554,68 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private async activateTrack(trackId: string, userInitiated: boolean, autoplay: boolean): Promise<void> {
+    const previousTrackId = this.loadedTrackId === this.state.currentTrackId
+      ? this.state.currentTrackId
+      : null;
+    const previousPositionMs = previousTrackId
+      ? Math.max(0, this.audio.currentTime * 1000)
+      : 0;
     const generation = ++this.loadGeneration;
-    await this.persistResumePosition();
-    await this.persistHistory(false, true);
-    if (generation !== this.loadGeneration) return;
-    this.lastResumeWrite = 0;
-    this.audio.pause();
-    const track = this.tracks.get(trackId) ?? await getTrackRecord(trackId);
-    if (!track) {
-      this.releaseObjectUrl();
-      this.loadedTrackId = undefined;
-      this.update({ status: 'error', error: 'This track is no longer in the local library.', isBuffering: false });
-      return;
-    }
-    this.tracks.set(trackId, track);
+
+    // Publish the new track identity and clear the old timeline synchronously,
+    // before any persistence or source-resolution awaits.
+    this.mediaMetadataReady = false;
+    this.activeSourceUrl = undefined;
+    this.loadedTrackId = undefined;
+    this.loadedTrackGeneration = 0;
+    this.pendingResumeMs = 0;
     this.update({
       currentTrackId: trackId,
       status: 'loading',
       isBuffering: true,
       error: null,
       positionMs: 0,
-      durationMs: track.durationMs ?? 0,
+      durationMs: 0,
     });
+
+    // Detach the previous resource before resolving the next one.
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this.releaseObjectUrl();
+    this.lastResumeWrite = 0;
+
+    await Promise.all([
+      this.persistTrackResumePosition(previousTrackId, previousPositionMs),
+      this.persistHistory(false, true),
+    ]);
+    if (generation !== this.loadGeneration) return;
+
+    const track = this.tracks.get(trackId) ?? await getTrackRecord(trackId);
+    if (generation !== this.loadGeneration) return;
+    if (!track) {
+      this.update({
+        status: 'error',
+        error: 'This track is no longer in the local library.',
+        isBuffering: false,
+        positionMs: 0,
+        durationMs: 0,
+      });
+      return;
+    }
+    this.tracks.set(trackId, track);
+
     try {
       const url = await this.resolveTrackSource(track, userInitiated);
       if (generation !== this.loadGeneration) {
         URL.revokeObjectURL(url);
         return;
       }
-      this.releaseObjectUrl();
-      this.audio.removeAttribute('src');
-      this.audio.load();
+
       this.objectUrl = url;
+      this.activeSourceUrl = url;
       this.loadedTrackId = trackId;
+      this.loadedTrackGeneration = generation;
       this.audio.src = url;
       this.audio.playbackRate = this.state.playbackRate;
       this.audio.volume = this.state.volume;
@@ -592,33 +624,72 @@ export class WebPlaybackService implements PlaybackService {
 
       if (this.options.resumePositionEnabled) {
         const savedPosition = await getTrackResumePosition(trackId);
-        if (savedPosition?.positionMs && savedPosition.positionMs < (track.durationMs ?? Number.MAX_SAFE_INTEGER) - 3000) {
-          this.pendingResumeMs = savedPosition.positionMs;
-        } else {
-          this.pendingResumeMs = 0;
-        }
+        if (generation !== this.loadGeneration || !this.isActiveMediaSource(generation)) return;
+        const actualDurationMs = Number.isFinite(this.audio.duration)
+          ? this.audio.duration * 1000
+          : track.durationMs ?? Number.MAX_SAFE_INTEGER;
+        this.pendingResumeMs = savedPosition?.positionMs &&
+          savedPosition.positionMs < actualDurationMs - 3000
+          ? savedPosition.positionMs
+          : 0;
       } else {
         this.pendingResumeMs = 0;
       }
-      if (this.audio.readyState >= 1 && this.pendingResumeMs > 0) this.applyPendingResume();
+
+      if (this.pendingResumeMs > 0 && this.isActiveMediaReady(generation)) {
+        this.applyPendingResume();
+      }
 
       if (autoplay) {
         try {
+          if (generation !== this.loadGeneration || !this.isActiveMediaSource(generation)) return;
           await this.audio.play();
-          this.update({ status: 'playing', isBuffering: false, error: null });
+          if (generation !== this.loadGeneration) return;
+          this.update({ status: 'playing', isBuffering: !this.mediaMetadataReady, error: null });
         } catch (error) {
+          if (generation !== this.loadGeneration) return;
           this.update({ status: 'paused', isBuffering: false, error: audioErrorMessage(error) });
         }
       } else {
-        this.update({ status: 'paused', isBuffering: false });
+        this.update({ status: 'paused', isBuffering: !this.mediaMetadataReady });
       }
       this.persist();
     } catch (error) {
       if (generation !== this.loadGeneration) return;
       this.releaseObjectUrl();
+      this.activeSourceUrl = undefined;
       this.loadedTrackId = undefined;
-      this.update({ status: 'error', isBuffering: false, error: audioErrorMessage(error) });
+      this.loadedTrackGeneration = 0;
+      this.mediaMetadataReady = false;
+      this.update({
+        status: 'error',
+        isBuffering: false,
+        error: audioErrorMessage(error),
+        positionMs: 0,
+        durationMs: 0,
+      });
     }
+  }
+
+  private isActiveMediaSource(generation = this.loadGeneration): boolean {
+    if (
+      generation !== this.loadGeneration ||
+      this.loadedTrackGeneration !== generation ||
+      !this.activeSourceUrl ||
+      !this.loadedTrackId ||
+      this.loadedTrackId !== this.state.currentTrackId
+    ) return false;
+
+    const elementSource = this.audio.src;
+    const currentSource = this.audio.currentSrc;
+    return elementSource === this.activeSourceUrl &&
+      (!currentSource || currentSource === this.activeSourceUrl);
+  }
+
+  private isActiveMediaReady(generation = this.loadGeneration): boolean {
+    return this.isActiveMediaSource(generation) &&
+      this.mediaMetadataReady &&
+      this.audio.readyState >= 1;
   }
 
   private async resolveTrackSource(track: LibraryTrack, userInitiated: boolean): Promise<string> {
@@ -699,8 +770,12 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private onTimeUpdate = (): void => {
-    const currentTime = this.audio.currentTime || 0;
-    const duration = Number.isFinite(this.audio.duration) ? this.audio.duration * 1000 : this.state.durationMs;
+    if (!this.isActiveMediaReady()) return;
+    const currentTime = this.audio.currentTime;
+    if (!Number.isFinite(currentTime) || currentTime < 0) return;
+    const duration = Number.isFinite(this.audio.duration) && this.audio.duration >= 0
+      ? this.audio.duration * 1000
+      : this.state.durationMs;
     this.update({ positionMs: currentTime * 1000, durationMs: duration, isBuffering: false });
     if (this.historyTrackId === this.state.currentTrackId && this.state.status === 'playing') {
       const delta = Math.abs(currentTime - this.lastHistoryPosition) * 1000;
@@ -727,24 +802,41 @@ export class WebPlaybackService implements PlaybackService {
       this.loadedTrackId !== id ||
       !this.audio.src
     ) return Promise.resolve();
-    const position = this.audio.currentTime * 1000;
-    if (!Number.isFinite(position) || position < 0) return Promise.resolve();
-    return saveTrackResumePosition(id, position).catch(() => undefined);
+    return this.persistTrackResumePosition(id, this.audio.currentTime * 1000);
+  }
+
+  private persistTrackResumePosition(trackId: string | null, positionMs: number): Promise<void> {
+    if (
+      !trackId ||
+      !this.options.resumePositionEnabled ||
+      !Number.isFinite(positionMs) ||
+      positionMs < 0
+    ) return Promise.resolve();
+    return saveTrackResumePosition(trackId, positionMs).catch(() => undefined);
   }
 
   private onLoadedMetadata = (): void => {
-    const duration = Number.isFinite(this.audio.duration) ? this.audio.duration * 1000 : this.state.durationMs;
+    if (!this.isActiveMediaSource() || this.audio.readyState < 1) return;
+    this.mediaMetadataReady = true;
+    const duration = Number.isFinite(this.audio.duration) && this.audio.duration >= 0
+      ? this.audio.duration * 1000
+      : 0;
     this.update({ durationMs: duration, isBuffering: false });
     if (this.pendingResumeMs > 0) this.applyPendingResume();
     this.updateMediaSessionPosition();
   };
 
   private applyPendingResume(): void {
+    if (!this.isActiveMediaReady()) return;
     const position = this.pendingResumeMs;
     this.pendingResumeMs = 0;
     try {
-      this.audio.currentTime = position / 1000;
-      this.update({ positionMs: position });
+      const duration = this.audio.duration;
+      const safePosition = Number.isFinite(duration)
+        ? Math.min(position, Math.max(0, duration * 1000 - 3000))
+        : position;
+      this.audio.currentTime = safePosition / 1000;
+      this.update({ positionMs: safePosition });
       this.lastHistoryPosition = this.audio.currentTime;
     } catch {
       this.update({ error: 'The saved playback position could not be restored.' });
@@ -752,6 +844,7 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private onPlaying = (): void => {
+    if (!this.isActiveMediaReady()) return;
     this.update({ status: 'playing', isBuffering: false, error: null });
     const trackId = this.state.currentTrackId;
     if (trackId && this.historyTrackId !== trackId) {
@@ -768,17 +861,22 @@ export class WebPlaybackService implements PlaybackService {
   };
 
   private onPause = (): void => {
-    if (this.audio.ended) return;
+    if (!this.audio.paused || this.audio.ended) return;
     if (this.state.status === 'loading') return;
     void this.persistResumePosition();
     void this.persistHistory(false);
     this.update({ status: this.state.currentTrackId ? 'paused' : 'idle', isBuffering: false });
   };
 
-  private onWaiting = (): void => this.update({ isBuffering: true });
-  private onCanPlay = (): void => this.update({ isBuffering: false });
+  private onWaiting = (): void => {
+    if (this.isActiveMediaSource()) this.update({ isBuffering: true });
+  };
+  private onCanPlay = (): void => {
+    if (this.isActiveMediaReady()) this.update({ isBuffering: false });
+  };
 
   private onEnded = (): void => {
+    if (!this.isActiveMediaReady()) return;
     const endedTrackId = this.state.currentTrackId;
     const generation = this.loadGeneration;
     if (this.sleepStopAfterTrack) {
@@ -804,6 +902,7 @@ export class WebPlaybackService implements PlaybackService {
   };
 
   private onError = (): void => {
+    if (!this.isActiveMediaSource()) return;
     void this.persistResumePosition();
     void this.persistHistory(false);
     const mediaError = this.audio.error;
