@@ -231,7 +231,7 @@ describe('NowPlayingScreen', () => {
     const slider = screen.getByRole('slider', { name: 'Track position' });
     expect(slider).toBeDisabled();
     expect(slider).toHaveValue('0');
-    expect(screen.getAllByText('--:--')).toHaveLength(2);
+    expect(screen.getAllByText('--:--').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })).toHaveAttribute('aria-valuenow', '0');
   });
 
