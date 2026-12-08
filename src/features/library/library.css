@@ -103,7 +103,7 @@
   position: relative;
   display: grid;
   min-width: 0;
-  grid-template-columns: 44px minmax(0, 1fr) auto 34px 34px;
+  grid-template-columns: 44px minmax(0, 1fr) auto repeat(3, 34px);
   align-items: center;
   gap: 8px;
   min-height: 64px;
@@ -159,6 +159,7 @@
   color: var(--color-text-muted);
 }
 .library-icon-button:active { background: var(--color-surface); color: var(--color-accent-strong); }
+.library-icon-button:disabled { cursor: default; opacity: .35; }
 .library-icon-button.is-favourite { color: var(--color-accent-strong); }
 
 .library-track__menu {
@@ -192,7 +193,7 @@
 .library-collection {
   display: grid;
   min-width: 0;
-  grid-template-columns: 58px minmax(0, 1fr) 30px;
+  grid-template-columns: 58px minmax(0, 1fr) 30px 30px;
   align-items: center;
   gap: 9px;
 }

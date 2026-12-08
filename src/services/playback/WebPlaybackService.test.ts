@@ -1,4 +1,5 @@
 import { deleteDB } from 'idb';
+import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
 import {
@@ -9,6 +10,7 @@ import {
   resetDatabaseConnectionForTests,
   saveTrackAndSource,
 } from '../library/database';
+import * as libraryDatabase from '../library/database';
 import { WebPlaybackService } from './WebPlaybackService';
 
 const firstTrack: LibraryTrack = {
@@ -24,6 +26,14 @@ const firstTrack: LibraryTrack = {
   fileSize: 1024,
   isFavourite: false,
   durationMs: 120_000,
+};
+const thirdTrack: LibraryTrack = {
+  ...firstTrack,
+  id: 'track-c',
+  uri: 'local-library://track-c',
+  title: 'Third track',
+  fileName: 'third.mp3',
+  fingerprint: 'fingerprint-c',
 };
 const secondTrack: LibraryTrack = {
   ...firstTrack,
@@ -70,6 +80,132 @@ beforeEach(async () => {
     value: vi.fn(() => 'blob:local-audio-test'),
   });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke });
+
+  it('supports previous-track navigation through the original album order', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack], secondTrack.id);
+
+    await service.skipToPrevious();
+    expect(service.getState().currentTrackId).toBe(firstTrack.id);
+    await service.skipToNext();
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
+  });
+
+  it('supports queue additions, Play next, removal, reordering and clearing upcoming tracks', async () => {
+    await saveTrack(firstTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack, thirdTrack], firstTrack.id);
+
+    const fourthTrack = { ...thirdTrack, id: 'track-d', title: 'Fourth track' };
+    await service.addToQueue(fourthTrack);
+    await service.playNext(fourthTrack);
+    expect(service.getState().queueTrackIds).toEqual(['track-a', 'track-d', 'track-b', 'track-c']);
+
+    service.reorderUpcoming(thirdTrack.id, secondTrack.id);
+    expect(service.getState().queueTrackIds).toEqual(['track-a', 'track-d', 'track-c', 'track-b']);
+    service.removeFromQueue(thirdTrack.id);
+    expect(service.getState().queueTrackIds).toEqual(['track-a', 'track-d', 'track-b']);
+    service.clearUpcoming();
+    expect(service.getState().queueTrackIds).toEqual(['track-a']);
+  });
+
+  it('plays a selected upcoming track immediately and advances the queue head', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    await saveTrack(thirdTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack, thirdTrack], firstTrack.id);
+
+    await service.playQueuedTrack(thirdTrack.id);
+    expect(service.getState().currentTrackId).toBe(thirdTrack.id);
+    expect(service.getState().queueTrackIds).toEqual([thirdTrack.id]);
+  });
+
+  it('keeps the current track fixed when shuffle changes and restores source order when disabled', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    await saveTrack(thirdTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack, thirdTrack], secondTrack.id);
+
+    await service.setShuffleMode('normal');
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
+    expect(service.getState().queueTrackIds[1]).toBe(secondTrack.id);
+    expect(new Set(service.getState().queueTrackIds)).toEqual(new Set([firstTrack.id, secondTrack.id, thirdTrack.id]));
+
+    await service.setShuffleMode('off');
+    expect(service.getState().queueTrackIds).toEqual([firstTrack.id, secondTrack.id, thirdTrack.id]);
+  });
+
+  it('advances on track completion and respects repeat all, repeat one and repeat off', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+
+    audio.dispatchEvent(new Event('ended'));
+    await waitFor(() => expect(service?.getState().currentTrackId).toBe(secondTrack.id));
+
+    service.setRepeatMode('all');
+    audio.dispatchEvent(new Event('ended'));
+    await waitFor(() => expect(service?.getState().currentTrackId).toBe(firstTrack.id));
+
+    service.setRepeatMode('one');
+    audio.dispatchEvent(new Event('ended'));
+    expect(service.getState().currentTrackId).toBe(firstTrack.id);
+    expect(audio.play).toHaveBeenCalled();
+
+    await service.playQueuedTrack(secondTrack.id);
+    service.setRepeatMode('off');
+    audio.dispatchEvent(new Event('ended'));
+    await waitFor(() => expect(service?.getState().status).toBe('paused'));
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
+  });
+
+  it('asks again for a revoked file permission on a user-initiated play', async () => {
+    await libraryDatabase.saveTrack(firstTrack);
+    const requestPermission = vi.fn(async (): Promise<PermissionState> => 'denied');
+    vi.spyOn(libraryDatabase, 'getStoredAudioSource').mockResolvedValue({
+      id: firstTrack.id,
+      kind: 'handle',
+      handle: {
+        queryPermission: vi.fn(async (): Promise<PermissionState> => 'denied'),
+        requestPermission,
+        getFile: vi.fn(async () => new File(['audio'], firstTrack.fileName, { type: 'audio/mpeg' })),
+      } as unknown as FileSystemFileHandle,
+      fileName: firstTrack.fileName,
+      size: firstTrack.fileSize,
+    });
+
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    expect(requestPermission).toHaveBeenCalled();
+    expect(service.getState().status).toBe('error');
+    expect(service.getState().error).toMatch(/permission/i);
+  });
+
+  it('reports an unsupported codec error from the browser audio element', async () => {
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+    Object.defineProperty(audio, 'error', { configurable: true, value: { code: 4 } });
+    audio.dispatchEvent(new Event('error'));
+    expect(service.getState().status).toBe('error');
+    expect(service.getState().error).toMatch(/cannot decode/i);
+  });
+
 });
 
 afterEach(async () => {

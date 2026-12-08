@@ -228,7 +228,7 @@ export function NowPlayingScreen() {
                       }}
                       onDragEnd={() => setDraggedId(null)}
                     >
-                      <button type="button" className="playback-queue-item__play" onClick={() => void service.playQueuedTrack(track.id)} aria-label={'Play ' + track.title now}>
+                      <button type="button" className="playback-queue-item__play" onClick={() => void service.playQueuedTrack(track.id)} aria-label={'Play ' + track.title + ' now'}>
                         <Artwork artworkId={track.artworkId} alt="" className="playback-queue-item__art" />
                         <span><strong>{track.title}</strong><small>{track.artist || 'Unknown Artist'}</small></span>
                       </button>

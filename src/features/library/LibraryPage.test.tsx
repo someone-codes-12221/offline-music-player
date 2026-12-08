@@ -45,7 +45,7 @@ describe('LibraryPage', () => {
   it('shows actual imported categories and supports song favourites', async () => {
     await saveTrack(track);
     await rebuildCollections();
-    render(<MemoryRouter><LibraryPage /></MemoryRouter>);
+    render(<MemoryRouter><PlaybackProvider><LibraryPage /></PlaybackProvider></MemoryRouter>);
 
     expect(await screen.findByText('Midnight Signal')).toBeInTheDocument();
     for (const category of ['Songs', 'Albums', 'Artists', 'Playlists', 'Favourites']) {
