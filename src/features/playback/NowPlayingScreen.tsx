@@ -185,8 +185,8 @@ export function NowPlayingScreen() {
 
   const timelineMatchesTrack = state.currentTrackId === currentTrack?.id && state.status !== 'loading';
   const playbackDurationMs = timelineMatchesTrack && Number.isFinite(state.durationMs) ? Math.max(0, state.durationMs) : 0;
-  const playbackPositionMs = timelineMatchesTrack && Number.isFinite(state.positionMs)
-    ? Math.min(playbackDurationMs || Number.MAX_SAFE_INTEGER, Math.max(0, state.positionMs))
+  const playbackPositionMs = timelineMatchesTrack && playbackDurationMs > 0 && Number.isFinite(state.positionMs)
+    ? Math.min(playbackDurationMs, Math.max(0, state.positionMs))
     : 0;
   const progress = playbackDurationMs > 0
     ? Math.min(100, Math.max(0, (playbackPositionMs / playbackDurationMs) * 100))
