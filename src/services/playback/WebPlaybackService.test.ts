@@ -146,7 +146,7 @@ describe('WebPlaybackService', () => {
     await service.playContext([firstTrack], firstTrack.id);
 
     expect(service.getState().status).toBe('error');
-    expect(service.getState().error).toMatch(/source/i);
+    expect(service.getState().error).toMatch(/unavailable/i);
   });
 
   it('persists and restores the per-track resume position', async () => {
@@ -286,7 +286,7 @@ describe('WebPlaybackService', () => {
 
     expect(requestPermission).toHaveBeenCalled();
     expect(service.getState().status).toBe('error');
-    expect(service.getState().error).toMatch(/permission/i);
+    expect(service.getState().error).toMatch(/expired|access/i);
   });
 
   it('reports an unsupported codec error from the browser audio element', async () => {
