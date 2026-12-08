@@ -400,6 +400,11 @@ export async function getTrackResumePosition(trackId: string): Promise<TrackResu
   return database.get('resume', trackId);
 }
 
+export async function getAllTrackResumePositions(): Promise<TrackResumePosition[]> {
+  const database = await openLibraryDatabase();
+  return database.getAll('resume');
+}
+
 export async function startListeningHistory(trackId: string): Promise<string> {
   const database = await openLibraryDatabase();
   const id = globalThis.crypto?.randomUUID?.() ?? 'play-' + Date.now() + '-' + Math.random().toString(36).slice(2);
