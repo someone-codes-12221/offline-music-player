@@ -32,7 +32,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
 
 #root { min-height: 100vh; min-height: 100svh; }
 
-.app-shell { position: relative; isolation: isolate; min-height: 100vh; min-height: 100svh; overflow: clip; }
+.app-shell { position: relative; isolation: isolate; min-height: 100vh; min-height: 100svh; overflow: clip; --mini-player-dock-height: 55px; --mini-player-dock-gap: 8px; }
 
 .ambient-field {
   position: fixed; z-index: -1; inset: -28%; pointer-events: none;
@@ -82,6 +82,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
 .header-panel__results small { overflow: hidden; color: var(--color-text-muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 
 .app-content { flex: 1; min-width: 0; padding-block: 20px 34px; }
+.app-content--with-mini-player { padding-bottom: calc(34px + var(--mini-player-dock-height) + var(--mini-player-dock-gap)); }
 .page { width: 100%; }
 .eyebrow { margin: 0; color: var(--color-text-muted); font-family: var(--font-mono); font-size: 9px; font-weight: 500; letter-spacing: .16em; line-height: 1.5; text-transform: uppercase; }
 .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
@@ -102,7 +103,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
 .bottom-navigation__item.is-active::before { width: 42px; background: var(--color-accent); }
 .bottom-navigation__item:active { transform: scale(.97); }
 
-.mini-player { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; padding: 9px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
+.mini-player { display: flex; align-items: center; gap: 12px; padding: 9px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
 .mini-player__artwork { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border-radius: var(--radius-xs); background: var(--color-surface-elevated); color: var(--color-accent); }
 .mini-player__metadata { display: grid; min-width: 0; gap: 3px; }
 .mini-player__title, .mini-player__artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
