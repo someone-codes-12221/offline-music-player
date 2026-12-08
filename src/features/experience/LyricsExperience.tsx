@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, AudioLines, Lock, LockOpen, Pause, Play, SkipBack, SkipForward, Sparkles, Volume2 } from 'lucide-react';
 import { usePlayback } from '../playback/PlaybackContext';
@@ -27,7 +27,7 @@ import {
   parseLyricsFile,
   parsePlainLyrics,
 } from '../../services/experience/lyrics';
-import { LYRICS_PRESETS, isCustomPreset, makePresetId } from './presets';
+import { LYRICS_PRESETS, makePresetId } from './presets';
 import './experience.css';
 
 const LYRIC_STYLES: Array<{ id: LyricsStyle; label: string }> = [
@@ -79,7 +79,6 @@ export function LyricsExperience() {
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [analysisMessage, setAnalysisMessage] = useState('');
   const [message, setMessage] = useState('');
-  const [manualPage, setManualPage] = useState(0);
   const audioGlowRef = useRef<HTMLDivElement>(null);
   const lastRandomTrack = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -127,14 +126,13 @@ export function LyricsExperience() {
       setLyrics(record ?? null);
       setEditorValue(record?.rawText ?? '');
       setLoadedLyricsTrackId(selectedTrackId);
-      setManualPage(0);
     }).catch((error: unknown) => {
       if (active) { setLyrics(null); setLoadedLyricsTrackId(selectedTrackId); setMessage(readableError(error)); }
     });
     return () => { active = false; };
   }, [selectedTrackId]);
 
-  const updateSettings = async (patch: Partial<LyricsSettings>) => {
+  const updateSettings = useCallback(async (patch: Partial<LyricsSettings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
     setSaving(true);
@@ -144,7 +142,7 @@ export function LyricsExperience() {
       setMessage('');
     } catch (error) { setMessage(readableError(error)); }
     finally { setSaving(false); }
-  };
+  }, [settings]);
 
   useEffect(() => {
     if (!settingsReady || !selectedTrackId || lastRandomTrack.current === selectedTrackId) return;
@@ -155,7 +153,7 @@ export function LyricsExperience() {
     } else if (settings.selectionMode === 'random' && settings.lockedStyle) {
       if (settings.style !== settings.lockedStyle) void updateSettings({ style: settings.lockedStyle });
     }
-  }, [selectedTrackId, settingsReady, settings.selectionMode, settings.lockedStyle]);
+  }, [selectedTrackId, settingsReady, settings.selectionMode, settings.lockedStyle, settings.style, settings.recentStyles, updateSettings]);
 
   useEffect(() => {
     const element = audioGlowRef.current;
@@ -190,6 +188,10 @@ export function LyricsExperience() {
       element.style.setProperty('--lyrics-energy', '0.12');
     };
   }, [analyser, settings.audioReactive, state.status]);
+
+  useEffect(() => {
+    if (!currentTrack && !selectedTrackId && tracks[0]) setSelectedTrackId(tracks[0].id);
+  }, [currentTrack, selectedTrackId, tracks]);
 
   const selectedTrack = useMemo(
     () => tracks.find((track) => track.id === selectedTrackId) ?? (currentTrack?.id === selectedTrackId ? currentTrack : null),
@@ -334,6 +336,7 @@ export function LyricsExperience() {
     '--lyrics-highlight-color': settings.highlightColor,
     '--lyrics-transition': settings.animationSpeed + 's',
     '--lyrics-transition-intensity': settings.transitionIntensity,
+    '--lyrics-font-family': settings.fontFamily === 'display' ? 'var(--font-display)' : settings.fontFamily === 'serif' ? 'Georgia, serif' : settings.fontFamily === 'mono' ? 'var(--font-mono)' : 'var(--font-ui)',
   } as CSSProperties;
 
   if (loading) return <div className="experience-page"><p className="eyebrow">ANIMATED LYRICS</p><p>Opening your local lyric library…</p></div>;
@@ -368,7 +371,7 @@ export function LyricsExperience() {
           <div className="lyrics-empty"><Sparkles size={25} /><strong>No lyrics attached</strong><span>Import an LRC file, add plain text, or edit lyrics already embedded in the audio file.</span></div>
         ) : lyrics.synced ? (
           <div className="lyrics-timed-lines">
-            {lyrics.lines.slice(Math.max(0, currentIndex < 0 ? 0 : currentIndex - 2), Math.max(5, currentIndex + 4)).map((line, index, visible) => {
+            {lyrics.lines.slice(Math.max(0, currentIndex < 0 ? 0 : currentIndex - 2), Math.max(5, currentIndex + 4)).map((line, index) => {
               const absolute = Math.max(0, currentIndex < 0 ? 0 : currentIndex - 2) + index;
               const isActive = absolute === currentIndex;
               const distance = absolute - currentIndex;
