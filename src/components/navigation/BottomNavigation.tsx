@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type TouchEvent, type TransitionEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type TouchEvent, type TransitionEvent } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { MUSIC_CATEGORY_ITEMS, NAVIGATION_ITEMS } from '../../app/navigation';
 
@@ -63,7 +63,7 @@ export function BottomNavigation() {
    * The track repeats every five items, so shifting the physical position by
    * five complete cycles preserves the exact visible category sequence.
    */
-  const moveTrackTo = (requestedPosition: number) => {
+  const moveTrackTo = useCallback((requestedPosition: number) => {
     let nextPosition = requestedPosition;
     let didRebase = false;
 
@@ -89,7 +89,7 @@ export function BottomNavigation() {
         setIsRebasing(false);
       });
     }
-  };
+  }, []);
 
   useEffect(() => () => {
     if (rebaseFrame.current !== null) {
@@ -125,7 +125,7 @@ export function BottomNavigation() {
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [isLibraryRoute, location.pathname, location.search, selectedRouteIndex]);
+  }, [isLibraryRoute, location.pathname, location.search, moveTrackTo, selectedRouteIndex]);
 
   const openCategoryAt = (trackIndex: number) => {
     const visibleSlot = trackIndex - positionRef.current;
