@@ -103,13 +103,17 @@ export function NowPlayingScreen() {
   const favourite = currentTrack
     ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite)
     : false;
-  const activeTrackId = currentTrack?.id;
   const activeArtworkId = currentTrack?.artworkId;
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | undefined;
-    if (!activeArtworkId || artworkAccentCache.has(activeArtworkId)) return;
+    if (!activeArtworkId) return;
+    const cachedAccent = artworkAccentCache.get(activeArtworkId);
+    if (cachedAccent) {
+      setArtworkPalettes((previous) => ({ ...previous, [activeArtworkId]: cachedAccent }));
+      return;
+    }
     void getArtwork(activeArtworkId).then((record) => {
       if (!record || cancelled) return;
       objectUrl = URL.createObjectURL(record.blob);
