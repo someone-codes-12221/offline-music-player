@@ -37,10 +37,12 @@ describe('BottomNavigation', () => {
     expect(screen.getByRole('link', { name: 'Search' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Artists' }));
+    fireEvent.transitionEnd(container.querySelector('[data-testid="liquid-navigation-indicator"]')!, { propertyName: 'transform' });
     expect(screen.getByTestId('current-route')).toHaveTextContent('/library?type=artists');
     expect(visibleCategoryLabels(container)).toEqual(['Artists', 'Playlists', 'Favourites']);
 
     fireEvent.click(screen.getByRole('button', { name: 'Favourites' }));
+    fireEvent.transitionEnd(container.querySelector('[data-testid="liquid-navigation-indicator"]')!, { propertyName: 'transform' });
     expect(screen.getByTestId('current-route')).toHaveTextContent('/library?type=favourites');
     expect(visibleCategoryLabels(container)).toEqual(['Favourites', 'Songs', 'Albums']);
   });
