@@ -95,9 +95,9 @@ describe('local IndexedDB library', () => {
     expect(migrated.objectStoreNames.contains('history')).toBe(true);
     expect(migrated.objectStoreNames.contains('resume')).toBe(true);
     expect(migrated.objectStoreNames.contains('playbackOptions')).toBe(true);
-    expect(migrated.objectStoreNames.contains('experienceSettings')).toBe(true);
-    expect(migrated.objectStoreNames.contains('experiencePresets')).toBe(true);
-    expect(migrated.objectStoreNames.contains('lyrics')).toBe(true);
+    expect(migrated.objectStoreNames.contains('experienceSettings')).toBe(false);
+    expect(migrated.objectStoreNames.contains('experiencePresets')).toBe(false);
+    expect(migrated.objectStoreNames.contains('lyrics')).toBe(false);
   });
 
 
@@ -123,9 +123,10 @@ describe('local IndexedDB library', () => {
 
     const reopened = await openLibraryDatabase();
     expect(reopened.version).toBe(4);
-    expect(reopened.objectStoreNames.contains('experienceSettings')).toBe(true);
-    expect(reopened.objectStoreNames.contains('experiencePresets')).toBe(true);
-    expect(reopened.objectStoreNames.contains('lyrics')).toBe(true);
+    const reopenedNative = reopened as unknown as IDBDatabase;
+    expect(reopenedNative.objectStoreNames.contains('experienceSettings')).toBe(true);
+    expect(reopenedNative.objectStoreNames.contains('experiencePresets')).toBe(true);
+    expect(reopenedNative.objectStoreNames.contains('lyrics')).toBe(true);
     const legacyReader = reopened as unknown as { get: (storeName: string, key: IDBValidKey) => Promise<unknown> };
     expect(await legacyReader.get('experienceSettings', 'main')).toEqual(legacySettings);
     expect(await legacyReader.get('experiencePresets', 'legacy-preset')).toEqual(legacyPreset);
