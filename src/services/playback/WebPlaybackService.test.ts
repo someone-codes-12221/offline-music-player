@@ -161,6 +161,37 @@ afterEach(async () => {
 });
 
 describe('WebPlaybackService', () => {
+  it('creates one Web Audio source graph for the existing player and resumes it on request', async () => {
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    const analyser = { fftSize: 0, smoothingTimeConstant: 0, connect: vi.fn(), disconnect: vi.fn() };
+    const source = { connect: vi.fn(), disconnect: vi.fn() };
+    let contextState: AudioContextState = 'suspended';
+    const context = {
+      state: contextState,
+      destination: {},
+      createAnalyser: vi.fn(() => analyser),
+      createMediaElementSource: vi.fn(() => source),
+      resume: vi.fn(async () => { contextState = 'running'; Object.defineProperty(context, 'state', { value: contextState }); }),
+      close: vi.fn(async () => undefined),
+    };
+    vi.stubGlobal('AudioContext', vi.fn(function MockAudioContext() { return context; }));
+    service = new WebPlaybackService(audio);
+
+    const first = await service.resumeAudioAnalysis();
+    const second = await service.resumeAudioAnalysis();
+
+    expect(first).toBe(analyser);
+    expect(second).toBe(analyser);
+    expect(context.createMediaElementSource).toHaveBeenCalledTimes(1);
+    expect(source.connect).toHaveBeenCalledTimes(1);
+    expect(source.connect).toHaveBeenCalledWith(analyser);
+    expect(analyser.connect).toHaveBeenCalledWith(context.destination);
+    expect(context.resume).toHaveBeenCalledTimes(1);
+    expect(audio.play).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('plays, pauses, seeks and advances through the current queue', async () => {
     await saveTrack(firstTrack);
     await saveTrack(secondTrack);
