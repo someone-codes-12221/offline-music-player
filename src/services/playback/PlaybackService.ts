@@ -25,6 +25,8 @@ export interface PlaybackService {
   getOptions(): PlaybackOptions;
   subscribe(listener: (state: PlaybackState) => void): () => void;
   initialize(): Promise<void>;
+  /** Lazily connects one analyser to the existing shared audio element after a user gesture. */
+  resumeAudioAnalysis(): Promise<AnalyserNode | null>;
   setLibraryTracks(tracks: LibraryTrack[]): void;
   load(track: Track): Promise<void>;
   playContext(context: LibraryTrack[], startTrackId: string): Promise<void>;
