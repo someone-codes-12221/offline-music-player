@@ -46,7 +46,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
   height: 100vh;
   height: 100dvh;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   --mini-player-dock-height: 55px;
   --mini-player-dock-gap: 8px;
 }
@@ -66,7 +66,6 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
   flex-direction: column;
   margin-inline: auto;
   padding: calc(env(safe-area-inset-top, 0px) + 7px) var(--content-gutter) 0;
-  overflow: hidden;
 }
 
 .app-header {
