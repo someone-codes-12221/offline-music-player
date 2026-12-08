@@ -31,6 +31,10 @@ interface AudioPermissionHandle {
   getFile: () => Promise<File>;
 }
 
+interface WindowWithWebKitAudioContext extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
 const INITIAL_STATE: PlaybackState = {
   status: 'idle',
   currentTrackId: null,
@@ -84,6 +88,10 @@ export class WebPlaybackService implements PlaybackService {
   private objectUrl?: string;
   private mediaArtworkUrl?: string;
   private mediaSessionTrackId?: string;
+  private audioContext?: AudioContext;
+  private mediaElementSource?: MediaElementAudioSourceNode;
+  private audioAnalyser?: AnalyserNode;
+  private audioAnalysisFailed = false;
   private loadedTrackId?: string;
   private activeSourceUrl?: string;
   private loadedTrackGeneration = 0;
@@ -137,6 +145,52 @@ export class WebPlaybackService implements PlaybackService {
 
   getOptions(): PlaybackOptions {
     return { ...this.options };
+  }
+
+  async resumeAudioAnalysis(): Promise<AnalyserNode | null> {
+    if (this.audioAnalysisFailed) return null;
+    if (!this.audioContext || !this.audioAnalyser) {
+      const ContextConstructor = typeof window !== 'undefined'
+        ? window.AudioContext ?? (window as WindowWithWebKitAudioContext).webkitAudioContext
+        : undefined;
+      if (!ContextConstructor) return null;
+
+      let context: AudioContext | undefined;
+      let source: MediaElementAudioSourceNode | undefined;
+      try {
+        context = new ContextConstructor();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 2048;
+        analyser.smoothingTimeConstant = 0.82;
+        source = context.createMediaElementSource(this.audio);
+        // The only output path is source -> analyser -> destination. This keeps
+        // the original audio audible while exposing real frequency/time data.
+        source.connect(analyser);
+        analyser.connect(context.destination);
+        this.audioContext = context;
+        this.mediaElementSource = source;
+        this.audioAnalyser = analyser;
+      } catch {
+        // If graph setup fails after the source node was created, reconnect it
+        // directly to the destination so analysis failure never silences music.
+        if (source && context) {
+          try {
+            source.disconnect();
+            source.connect(context.destination);
+          } catch { /* The browser may have already detached this node. */ }
+        }
+        this.audioAnalysisFailed = true;
+        if (context) void context.close().catch(() => undefined);
+        return null;
+      }
+    }
+
+    try {
+      if (this.audioContext.state === 'suspended') await this.audioContext.resume();
+      return this.audioContext.state === 'running' ? this.audioAnalyser : null;
+    } catch {
+      return null;
+    }
   }
 
   subscribe = (listener: (state: PlaybackState) => void): (() => void) => {
@@ -496,6 +550,12 @@ export class WebPlaybackService implements PlaybackService {
     this.audio.removeAttribute('src');
     this.audio.load();
     this.releaseObjectUrl();
+    this.mediaElementSource?.disconnect();
+    this.audioAnalyser?.disconnect();
+    if (this.audioContext) await this.audioContext.close().catch(() => undefined);
+    this.audioContext = undefined;
+    this.mediaElementSource = undefined;
+    this.audioAnalyser = undefined;
     if (this.mediaArtworkUrl) URL.revokeObjectURL(this.mediaArtworkUrl);
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try {
