@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
@@ -93,6 +93,51 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByRole('button', { name: 'Previous track' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next track' })).toBeInTheDocument();
+  });
+
+
+  it('keeps advanced settings out of the main player until requested', () => {
+    render(<NowPlayingScreen />);
+
+    expect(screen.getByRole('button', { name: 'More controls' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('playback-speed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('slider', { name: 'Volume' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
+
+    expect(screen.getByLabelText('playback-speed')).toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: 'Volume' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Remember position for each track')).toBeInTheDocument();
+  });
+
+  it('opens a separate queue panel with the current track and upcoming list', () => {
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, queueTrackIds: [track.id, 'upcoming-track'] },
+      currentTrack: track,
+      queueTracks: [
+        track,
+        { ...track, id: 'upcoming-track', title: 'Next in line' },
+      ],
+      options: {
+        id: 'playback-options',
+        resumePositionEnabled: true,
+        crossfadeEnabled: false,
+        crossfadeDurationSeconds: 4,
+        gaplessEnabled: false,
+      },
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+
+    render(<NowPlayingScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open queue' }));
+
+    expect(screen.getByRole('region', { name: 'Playback queue' })).toBeInTheDocument();
+    expect(screen.getByText('NOW PLAYING')).toBeInTheDocument();
+    expect(screen.getByText('Next in line')).toBeInTheDocument();
   });
 
   it('does not render when the screen is closed or no track is current', () => {
