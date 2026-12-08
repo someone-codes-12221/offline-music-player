@@ -13,6 +13,15 @@ export async function extractAudioMetadata(file: File): Promise<MetadataResult> 
   const metadata = await parseBlob(file, { duration: true });
   const common = metadata.common;
   const formatInfo = metadata.format;
+  const rawLyrics = (common as typeof common & { lyrics?: unknown }).lyrics;
+  const embeddedLyrics = (Array.isArray(rawLyrics) ? rawLyrics : [rawLyrics])
+    .map((entry) => {
+      if (typeof entry === 'string') return entry;
+      if (entry && typeof entry === 'object' && 'text' in entry && typeof entry.text === 'string') return entry.text;
+      return '';
+    })
+    .filter((entry) => entry.trim().length > 0)
+    .join('\n');
   const preferredPicture = common.picture?.find((picture) => picture.type === 'Cover (front)') ?? common.picture?.[0];
   const pictureBytes = preferredPicture ? new Uint8Array(preferredPicture.data) : undefined;
   const pictureBuffer = pictureBytes
@@ -34,6 +43,7 @@ export async function extractAudioMetadata(file: File): Promise<MetadataResult> 
     durationMs: Number.isFinite(formatInfo.duration) ? Math.round((formatInfo.duration ?? 0) * 1000) : undefined,
     bitrate: Number.isFinite(formatInfo.bitrate) ? Math.round(formatInfo.bitrate ?? 0) : undefined,
     sampleRate: formatInfo.sampleRate ?? undefined,
+    embeddedLyrics: embeddedLyrics || undefined,
     artwork,
   };
 }
