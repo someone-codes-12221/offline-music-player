@@ -310,13 +310,12 @@ export function VisualizerCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const particlesRef = useRef<Particle[]>([]);
   const artworkRef = useRef<HTMLImageElement | null>(null);
-  const [artworkColors, setArtworkColors] = useState<[string, string] | null>(null);
+  const [artworkColors, setArtworkColors] = useState<{ artworkId: string; colors: [string, string] } | null>(null);
 
   useEffect(() => {
     let url: string | undefined;
     let cancelled = false;
     artworkRef.current = null;
-    setArtworkColors(null);
     if (!artworkId) return () => { cancelled = true; };
     void getArtwork(artworkId).then((record) => {
       if (!record || cancelled) return;
@@ -337,8 +336,8 @@ export function VisualizerCanvas({
             r += pixels[i] ?? 0; g += pixels[i + 1] ?? 0; b += pixels[i + 2] ?? 0; count += 1;
           }
           const main = 'rgb(' + Math.round(r / count) + ',' + Math.round(g / count) + ',' + Math.round(b / count) + ')';
-          setArtworkColors([main, 'rgba(212,161,125,0.9)']);
-        } catch { setArtworkColors(null); }
+          setArtworkColors({ artworkId, colors: [main, 'rgba(212,161,125,0.9)'] });
+        } catch { /* Retain the neutral fallback palette. */ }
       };
       image.src = url;
     }).catch(() => undefined);
@@ -361,7 +360,8 @@ export function VisualizerCanvas({
     const frequency = analyser ? new Uint8Array(analyser.frequencyBinCount) : new Uint8Array(0);
     const waveform = analyser ? new Uint8Array(analyser.fftSize) : new Uint8Array(0);
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const colors = paletteFor(settings, artworkColors);
+    const sampledColors = artworkColors?.artworkId === artworkId ? artworkColors.colors : null;
+    const colors = paletteFor(settings, sampledColors);
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -396,7 +396,7 @@ export function VisualizerCanvas({
       else if (style === 'fluid') drawFluid(context, width, height, frequency, waveform, settings, colors, elapsed);
       else drawAlbumReactive(context, width, height, frequency, settings, colors, artworkRef.current);
       if (settings.showSpectrumOverlay && style !== 'spectrum-bars' && style !== 'album-reactive') {
-        drawSpectrum(context, width, height, frequency, colors ? { ...settings, brightness: settings.brightness * 0.62 } : settings, colors);
+        drawSpectrum(context, width, height, frequency, { ...settings, brightness: settings.brightness * 0.62 }, colors);
       }
       context.restore();
     };
