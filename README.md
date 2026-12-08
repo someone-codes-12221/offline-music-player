@@ -4,9 +4,9 @@ A mobile-first, local-first music player web app for music stored on the user's 
 
 ## Current status
 
-**Phase 4 adds Visualizer Studio and Animated Lyrics on top of the Phase 3 player.** The app keeps one shared browser audio engine and one audio element. The optional Web Audio analyser reads that element's real frequency and waveform data; the analyser's output remains connected to the normal audio destination. Seven distinct visualizer modes, local presets, a compact Now Playing visualizer and immersive presentation are included. Lyrics can come from embedded text exposed by the local parser, imported LRC files or user-provided plain text; timestamped lines follow the shared playback clock.
+**Phase 3 implements browser-local playback on top of the Phase 2 music library.** One shared browser audio engine powers play/pause, next/previous, seeking, volume, speed, queue management, shuffle/repeat, local listening history and resume positions. The app includes a persistent mini-player, a full Now Playing experience, a sleep timer and browser Media Session actions where supported.
 
-The app plays local tracks only. It does not use streaming services, remote music APIs, lyric scraping, accounts or cloud storage. Playlist creation and album/artist detail screens remain planned. Native Android background playback and device integration remain future work.
+The app plays local tracks only. It does not use streaming services, remote music APIs, accounts or cloud storage. The Phase 4 visualizer and animated-lyrics experiment was cancelled and reverted; Phase 3 remains the current playback foundation. Playlist creation and the remaining library improvements are future work. Native Android background playback and device integration remain future work.
 
 ## Technology
 
@@ -59,20 +59,6 @@ The queue, shuffle/repeat modes, playback preferences, listening history and per
 
 Browser playback is not a native Android media service. Media Session metadata and transport actions are best-effort; they do not guarantee lock-screen or notification controls, background continuity, headset/Bluetooth integration or audio-focus handling. Crossfade is unavailable in the current web engine, and gapless playback cannot be guaranteed across browsers, codecs and devices.
 
-## Visualizer Studio and animated lyrics
-
-Visualizer Studio includes Spectrum Bars, Waveform, Oscilloscope, Radial, Particle, Fluid and Album Art Reactive modes. When the browser supports it and the user enables analysis, the single shared playback audio element feeds a Web Audio analyser and its output continues to the normal audio destination. The canvas uses real frequency and waveform data, not simulated samples. Presets and visualizer preferences are saved locally.
-
-Animated Lyrics supports embedded lyric text when exposed by metadata parsing, imported LRC files and user-provided plain text. Lyrics are attached to a local track in IndexedDB. Timestamped lines follow the player position and seek changes; plain text is clearly marked untimed. No external lyrics service is used.
-
-### Browser and device limitations
-
-- Web Audio analysis may be unavailable or blocked by browser policy. In that case the music player continues and the UI reports that live analysis is unavailable.
-- The browser can suspend Web Audio contexts and throttle canvas updates when backgrounded. Visual rendering pauses when the page is hidden and respects reduced-motion preferences.
-- Lyrics availability depends on audio tags and the imported files. Not every audio container exposes embedded lyrics through the parser.
-- Full-screen support, touch layout and rendering performance vary by browser/device. Physical Android testing is still outstanding; the automated tests do not verify actual handset performance or battery impact.
-- Plain-text lyrics have no line timestamps. Word-by-word synchronisation and remote lyrics fetching are not implemented.
-
 ## Requirements
 
 - Node.js 22.14 or newer
@@ -116,7 +102,7 @@ Repository setting required: open **Settings → Pages → Build and deployment 
 - Imported fallback files consume the browser origin's quota; very large libraries can exceed it.
 - Metadata parser coverage depends on tags actually present in each file. Not every bitrate/sample-rate field or artwork block exists.
 - Track lists are currently rendered as a plain list; virtualisation and deeper album/artist pages are future library polish.
-- Playlists remain a placeholder; playlist creation and editing are planned for a later library phase.
+- Playlists remain a placeholder; playlist creation and editing are future library work.
 - Physical audio checks on Android browsers, file-permission recovery and real-device background behaviour remain outstanding.
 - Native Android MediaStore/SAF access, background playback, notifications and audio focus are not implemented.
 - Browser crossfade is unavailable and gapless transitions are not guaranteed.

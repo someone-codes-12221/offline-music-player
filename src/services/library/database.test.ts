@@ -100,6 +100,36 @@ describe('local IndexedDB library', () => {
     expect(migrated.objectStoreNames.contains('lyrics')).toBe(true);
   });
 
+
+  it('preserves legacy Phase 4 stores and values in an existing version-four database', async () => {
+    await resetDatabaseConnectionForTests();
+    await deleteDB('local-audio-library');
+
+    const legacy = await openDB('local-audio-library', 4, {
+      upgrade(database) {
+        database.createObjectStore('experienceSettings', { keyPath: 'id' });
+        database.createObjectStore('experiencePresets', { keyPath: 'id' });
+        database.createObjectStore('lyrics', { keyPath: 'trackId' });
+      },
+    });
+    const legacySettings = { id: 'main', retained: true };
+    const legacyPreset = { id: 'legacy-preset', name: 'Keep me' };
+    const legacyLyrics = { trackId: 'legacy-track', rawText: 'Keep this local data' };
+    await legacy.put('experienceSettings' as never, legacySettings as never);
+    await legacy.put('experiencePresets' as never, legacyPreset as never);
+    await legacy.put('lyrics' as never, legacyLyrics as never);
+    legacy.close();
+
+    const reopened = await openLibraryDatabase();
+    expect(reopened.version).toBe(4);
+    expect(reopened.objectStoreNames.contains('experienceSettings')).toBe(true);
+    expect(reopened.objectStoreNames.contains('experiencePresets')).toBe(true);
+    expect(reopened.objectStoreNames.contains('lyrics')).toBe(true);
+    expect(await reopened.get('experienceSettings' as never, 'main' as never)).toEqual(legacySettings);
+    expect(await reopened.get('experiencePresets' as never, 'legacy-preset' as never)).toEqual(legacyPreset);
+    expect(await reopened.get('lyrics' as never, 'legacy-track' as never)).toEqual(legacyLyrics);
+  });
+
   it('normalizes duplicate preference IDs before persistence', async () => {
     const preferences = await getPreferences();
     await savePreferences({ ...preferences, favouriteAlbumIds: ['album-a', 'album-a'], recentSearches: ['night', 'night'] });

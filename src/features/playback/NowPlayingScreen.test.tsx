@@ -1,5 +1,4 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
@@ -86,7 +85,7 @@ beforeEach(() => {
 
 describe('NowPlayingScreen', () => {
   it('shows the actual current track and playback controls', () => {
-    render(<MemoryRouter><NowPlayingScreen /></MemoryRouter>);
+    render(<NowPlayingScreen />);
     expect(screen.getByRole('dialog', { name: 'Now playing' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'A Quiet Signal' })).toBeInTheDocument();
     expect(screen.getByText('North Window')).toBeInTheDocument();
@@ -98,7 +97,7 @@ describe('NowPlayingScreen', () => {
 
 
   it('keeps advanced settings out of the main player until requested', () => {
-    render(<MemoryRouter><NowPlayingScreen /></MemoryRouter>);
+    render(<NowPlayingScreen />);
 
     expect(screen.getByRole('button', { name: 'More controls' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Speed')).not.toBeInTheDocument();
@@ -109,17 +108,6 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByLabelText('Speed')).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Volume' })).toBeInTheDocument();
     expect(screen.getByLabelText('Remember position for each track')).toBeInTheDocument();
-  });
-
-  it('keeps Visualizer Studio, Lyrics and visual settings inside More controls', () => {
-    render(<MemoryRouter><NowPlayingScreen /></MemoryRouter>);
-
-    expect(screen.queryByRole('button', { name: 'Visualizer Studio' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
-
-    expect(screen.getByRole('button', { name: 'Visualizer Studio' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Animated Lyrics' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Visual settings' })).toBeInTheDocument();
   });
 
   it('opens a separate queue panel with the current track and upcoming list', () => {
@@ -144,7 +132,7 @@ describe('NowPlayingScreen', () => {
       playContext: vi.fn(),
     });
 
-    render(<MemoryRouter><NowPlayingScreen /></MemoryRouter>);
+    render(<NowPlayingScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Open queue' }));
 
     expect(screen.getByRole('region', { name: 'Playback queue' })).toBeInTheDocument();
@@ -170,7 +158,7 @@ describe('NowPlayingScreen', () => {
       closeNowPlaying,
       playContext: vi.fn(),
     });
-    const { container } = render(<MemoryRouter><NowPlayingScreen /></MemoryRouter>);
+    const { container } = render(<NowPlayingScreen />);
     expect(container.firstChild).toBeNull();
   });
 });

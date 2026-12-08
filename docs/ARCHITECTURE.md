@@ -27,14 +27,11 @@
 │   ├── features/
 │   │   ├── home/            # Dashboard backed by local library snapshots
 │   │   ├── library/         # Setup, sources, scan state, category views
-│   │   ├── playback/        # Mini-player, Now Playing and shared playback controls
-│   │   └── experience/      # Visualizer Studio, lyrics experience and canvas renderers
+│   │   └── playback/        # Mini-player, Now Playing and shared playback controls
 │   ├── platform/            # Platform contracts; web/BrowserFileAccess isolates browser pickers and permissions
 │   ├── services/
 │   │   ├── library/         # IndexedDB, metadata, scan, search, file access
-│   │   ├── playback/        # Shared browser audio engine, queue algorithms and playback state
-│   │   ├── experience/      # Local visualizer settings, presets and track lyrics
-│   │   └── playback-contract/ # Platform-independent playback contract
+│   │   └── playback/        # Shared browser audio engine, queue, playback state and service contract
 │   ├── styles/              # Tokens, global styles and motion primitives
 │   ├── test/
 │   ├── types/
@@ -57,7 +54,7 @@ The local library is separated into four concerns:
 
 ### IndexedDB schema
 
-Database: `local-audio-library`, schema version 4. The version-2 upgrade added the library indexes and base stores; later version-3 and version-4 upgrades add playback and experience stores without deleting existing library records.
+Database: `local-audio-library`, schema version 4. Version 2 established the library stores and indexes; version 3 added playback, history, resume and playback-options stores. Version 4 is retained for compatibility with installations that opened the reverted Phase 4 build.
 
 | Store | Purpose |
 | --- | --- |
@@ -72,11 +69,8 @@ Database: `local-audio-library`, schema version 4. The version-2 upgrade added t
 | history | Actual local playback-start events and measured listening duration |
 | resume | Last saved playback position per track |
 | playbackOptions | Resume-position preference and reserved transition options |
-| experienceSettings | Visualizer and animated-lyrics preferences |
-| experiencePresets | User-created visualizer and lyrics presets |
-| lyrics | Per-track embedded, imported LRC or plain-text lyrics and source text |
 
-The upgrade function only creates stores that are missing; it never deletes existing records. Later schema changes must increment the database version and add stores/indexes in the upgrade callback. Track IDs are stable within the selected source path across refreshes; content fingerprints are used for duplicate matching. A track is not identified by its title.
+Some installations may also contain legacy `experienceSettings`, `experiencePresets` and `lyrics` stores created by the reverted Phase 4 build. The active application does not read or write these stores. They are intentionally left untouched: this rollback neither clears their contents nor deletes the stores. Keeping the database at version 4 also prevents an invalid version downgrade on those installations. The upgrade function only creates missing active library/playback stores; it never deletes existing records. Later schema changes must increment the database version and add stores/indexes in the upgrade callback. Track IDs are stable within the selected source path across refreshes; content fingerprints are used for duplicate matching. A track is not identified by its title.
 
 ### Folder access and persistence
 
@@ -107,23 +101,11 @@ Track changes use a monotonically increasing load generation and the active obje
 
 The Now Playing screen reads embedded artwork from the existing artwork store. A small local canvas sample derives its ambient colour; no artwork is sent to a remote service. Motion uses existing CSS tokens and reduced-motion preferences. Sleep countdowns and track-end timers are in-memory timers and are cancelled when the app service is disposed; they are not guaranteed to survive a browser process kill.
 
-## Visualizer and animated lyrics architecture
-
-The visualizer and lyrics routes are presentation layers over the existing playback service. They never create an audio element. The browser visualizer lazily asks the service for an analyser after an explicit user interaction. The service creates one `MediaElementAudioSourceNode` for its existing player element and connects a single output path: `source → AnalyserNode → AudioContext.destination`. It reuses that graph for subsequent visualizer sessions. If analysis setup fails after the source node exists, the service attempts a direct destination connection so analysis failure does not intentionally leave the player silent. An unsupported or blocked context is reported as unavailable; the UI does not manufacture audio data.
-
-The canvas renderer reads real frequency and time-domain buffers from the analyser. Spectrum bars, waveform, oscilloscope, radial, particle, fluid and album-art-reactive modes have separate draw paths. Rendering is isolated from React state updates, runs only when the canvas is visible and the track is playing, and stops on hidden documents or unmount. Frame rates and canvas pixel ratios are capped; particle counts are bounded. The global visual-effects switch and per-visualizer controls can disable rendering without changing the audio route. Reduced-motion preference suppresses continuous animation.
-
-Lyrics are local records keyed by track ID. During the existing local metadata scan, embedded lyrics are captured only when the metadata parser exposes them as text; they are stored only when there is no existing user lyric association. A user can import LRC or plain text, edit the original text, save it to the selected track, or remove the association. No lyrics website or remote lyrics API is used. LRC timestamps are sorted and expanded for repeated timestamps; the active line is derived from the shared playback state's current position, so seeking and track changes use the same clock as Now Playing. Plain text is presented as untimed text and is not described as synchronised. Word-level timestamp synchronisation is not implemented.
-
-Visualizer preferences, lyrics preferences, custom presets and per-track lyrics use three dedicated IndexedDB stores added in schema version 4. Existing stores are retained. Artwork backgrounds and artwork colour sampling use the artwork Blobs already stored in the local library.
-
 ## Browser playback compatibility
 
 - Native HTML audio handles decoding supported by the browser/device. Accepted library extensions do not guarantee that every codec profile can be decoded by every browser.
 - File System Access handles and permission prompts depend on browser support. A fallback Blob is usable only while its locally stored IndexedDB record remains available.
 - Playback speed, seeking, volume and basic queue control are exposed through HTML audio.
-- Web Audio analysis depends on browser Web Audio support and the ability to create an audio source node for the existing media element. Context resume can be blocked or remain suspended; the experience reports this rather than inventing reactivity.
-- Canvas visual effects are presentation-only. Browser throttling, battery saver, reduced-motion settings, background-tab suspension and device pixel ratio affect animation smoothness. Native Android performance and background behaviour remain unverified.
 - Media Session metadata/actions are progressive enhancements. The presence of the API does not guarantee Android notification controls, lock-screen behaviour, headset/Bluetooth events or background continuity.
 - Crossfade is deliberately unavailable in this web engine. Browser scheduling, autoplay policy, audio output routes and the current single-element implementation do not offer reliable cross-device guarantees.
 - Gapless playback is not guaranteed. The browser may introduce a pause while decoding or opening the next file, especially across formats.

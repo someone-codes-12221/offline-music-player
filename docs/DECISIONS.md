@@ -113,15 +113,20 @@
 **Reason:** Short listening sessions must not be lost between periodic writes, and play counts must not increase because a user resumes the same track.
 
 
-## D-026 — One optional analyser graph on the shared player
+## D-026 — One optional analyser graph on the shared player (REVERTED)
 
-**Decision:** Create the Web Audio graph lazily from the one existing audio element, once per playback service instance. Connect the source to one analyser and the analyser to the AudioContext destination. Do not add a second player, alternate output path or per-track source node. Request context resume only after an explicit user interaction.
+**Historical decision:** During the Phase 4 experiment, a Web Audio graph was planned over the shared player element. This analyser infrastructure has been removed and is not part of the active playback service.
 
-**Reason:** Real audio data is useful for visual presentation, but it must not change the normal sound path or compete with playback. Unsupported or blocked analysis is an honest unavailable state.
+**Disposition:** Reverted by D-028. The normal HTML audio playback path is restored.
 
-## D-027 — Lyrics stay local and track-associated
+## D-027 — Lyrics stay local and track-associated (CANCELLED)
 
-**Decision:** Keep embedded text exposed by the local metadata parser, imported LRC and user-provided plain text in a track-ID keyed IndexedDB store. Never scrape or fetch lyrics remotely. Timed LRC lines follow the existing playback position; plain text is presented as unsynchronised.
+**Historical decision:** During the Phase 4 experiment, embedded lyrics, imported LRC and plain-text lyrics were stored against local track IDs. This lyrics feature is cancelled and is no longer read or written by the application.
 
-**Reason:** Lyrics are personal library data. Their source, timing and relationship to the track should remain explicit and offline.
+**Disposition:** Cancelled by D-028. Existing version-4 stores, if present, are left untouched for data safety.
 
+## D-028 — Cancel the Phase 4 visualizer and lyrics experiment
+
+**Decision:** Revert Visualizer Studio, animated lyrics and their playback/database integrations. Keep Phase 3 as the current playback foundation; do not introduce replacement playback features.
+
+**Reason:** The product is returning to the stable local-library and browser-playback scope. Existing library, queue, history and resume data must remain intact.

@@ -15,7 +15,6 @@ import type {
   PlaybackOptions,
   TrackResumePosition,
 } from '../../types/music';
-import type { ExperiencePreset, ExperienceSettings, TrackLyricsRecord } from '../../types/experience';
 
 interface LibraryDatabase extends DBSchema {
   tracks: {
@@ -41,12 +40,11 @@ interface LibraryDatabase extends DBSchema {
   };
   resume: { key: string; value: TrackResumePosition };
   playbackOptions: { key: string; value: PlaybackOptions };
-  experienceSettings: { key: string; value: ExperienceSettings };
-  experiencePresets: { key: string; value: ExperiencePreset };
-  lyrics: { key: string; value: TrackLyricsRecord };
 }
 
 const DATABASE_NAME = 'local-audio-library';
+// Keep v4 to avoid downgrading databases opened by the reverted Phase 4 build.
+// Its legacy experience stores, if present, are intentionally left untouched and unused.
 const DATABASE_VERSION = 4;
 
 const DEFAULT_PREFERENCES: LibraryPreferences = {
@@ -92,9 +90,6 @@ export function openLibraryDatabase(): Promise<IDBPDatabase<LibraryDatabase>> {
         }
         if (!database.objectStoreNames.contains('resume')) database.createObjectStore('resume', { keyPath: 'trackId' });
         if (!database.objectStoreNames.contains('playbackOptions')) database.createObjectStore('playbackOptions', { keyPath: 'id' });
-        if (!database.objectStoreNames.contains('experienceSettings')) database.createObjectStore('experienceSettings', { keyPath: 'id' });
-        if (!database.objectStoreNames.contains('experiencePresets')) database.createObjectStore('experiencePresets', { keyPath: 'id' });
-        if (!database.objectStoreNames.contains('lyrics')) database.createObjectStore('lyrics', { keyPath: 'trackId' });
       },
     }).catch((error: unknown) => {
       databasePromise = undefined;

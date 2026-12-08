@@ -46,21 +46,9 @@ This roadmap tracks the browser library and playback foundation separately from 
 
 The browser implementation is not equivalent to a native Android media service. Media Session actions are best-effort and background playback behaviour varies by browser and OS. Browser audio cannot guarantee crossfade or perfect gapless transitions.
 
-## Phase 4 — Visualizer Studio and animated lyrics
+## Phase 4 — Visualizer Studio and animated lyrics (CANCELLED / REVERTED)
 
-- [x] Add a local Visualizer Studio route with Spectrum Bars, Waveform, Oscilloscope, Radial, Particle, Fluid and Album Art Reactive modes.
-- [x] Connect one Web Audio analyser to the existing shared audio element; preserve the output route and report unsupported analysis honestly.
-- [x] Add visualizer palette, shape, movement and background controls with eight real presets and local custom preset save/rename/delete.
-- [x] Add optional compact Now Playing visualizer integration and a dedicated immersive visualizer mode.
-- [x] Add local embedded-lyrics extraction where parser tags expose lyric text, LRC import, plain-text import, editing and per-track association.
-- [x] Add six lyric presentation styles, manual/random selection, style locking, typography controls and local lyrics presets.
-- [x] Align timestamped LRC lines to shared playback position and seeking; mark plain text as untimed.
-- [x] Add IndexedDB version 4 experience settings, presets and lyrics stores without deleting existing records.
-- [x] Add parser, persistence, analyser-graph and Now Playing entry-point regression tests.
-- [ ] Physical Android browser verification for analyser output, playback continuity, touch/full-screen behaviour, battery use and narrow-screen quality.
-- [ ] Profile canvas performance on a range of low- and mid-range Android devices; browser automation is not a substitute for these checks.
-
-The Web Audio path is optional and created only after a user action. When unsupported or blocked, playback continues through the shared engine without a pretend visualizer signal. Embedded lyric availability depends on the tags actually present and on parser exposure. Word-level synchronisation and external lyrics fetching are intentionally out of scope.
+The Phase 4 visualizer and animated-lyrics experiment has been reverted. Its routes, controls, rendering systems, analyser integration, lyrics parser and experience settings are not part of the application. Phase 3 remains the current playback foundation. No replacement feature has been introduced.
 
 ## Phase 5 — Expanded library experience
 
@@ -94,5 +82,4 @@ The Web Audio path is optional and created only after a user action. When unsupp
 - Native Android background playback, Android notifications, audio focus and native file APIs.
 - Guaranteed crossfade and gapless transitions in the browser.
 - Full Customisation Studio and preset exchange.
-- Lyrics and visualizer experiences.
 - Final product name, logo and brand assets.

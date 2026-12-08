@@ -114,8 +114,6 @@ export interface MetadataResult {
   bitrate?: number;
   sampleRate?: number;
   artwork?: Blob;
-  /** Plain embedded lyric text when exposed by the metadata parser. */
-  embeddedLyrics?: string;
 }
 
 export type LibrarySearchItem =

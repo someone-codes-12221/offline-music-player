@@ -43,7 +43,7 @@ Fluid first, cinematic second. Motion must respect reduced-motion preferences, r
 
 ## Customisation direction
 
-A future Customisation Studio should cover themes, colours, typography, layouts, navigation, artwork presentation, backgrounds, animation, visualizers, playback presentation, screen-level appearance, presets, and import/export. The current foundation provides tokens and preference types only.
+A future Customisation Studio may cover themes, colours, typography, layouts, navigation, artwork presentation, backgrounds, screen-level appearance, presets, and import/export. The current foundation provides tokens and preference types only.
 
 ## Offline boundary
 
@@ -68,13 +68,6 @@ The app does not upload music, use a streaming service, or copy handle-backed au
 
 Browser playback does not imply guaranteed lock-screen controls, notification controls, headset/Bluetooth integration, phone-call interruption handling or uninterrupted background playback on Android. Those remain native integration work.
 
-## Phase 4 — Visualizer and lyrics experience
+## Phase 4 status — cancelled
 
-The player adds two dedicated, locally persisted experiences without replacing the existing playback service:
-
-- Visualizer Studio offers seven real-time presentation modes. When supported, a single Web Audio analyser reads the current shared audio element; normal sound output remains connected through the analyser to the AudioContext destination. If analysis is unavailable, the experience reports that state rather than simulating music data.
-- Visualizer settings include palettes, artwork-derived colours, custom colours, monochrome, density, count, spacing, intensity, scale, position and backgrounds. Built-in looks are actual configurations; user presets stay in IndexedDB.
-- Animated Lyrics supports text exposed by local audio metadata, imported LRC and user-provided plain text. Lyrics are explicitly associated with a local track; timestamped lines follow the playback clock, while plain text is not called synchronised.
-- Six lyric treatments, manual/random style selection, style locking, typography controls and locally saved presets are provided.
-- Audio-reactive animation is optional and respects reduced-motion and hidden-page behaviour. Actual Android device performance remains a verification task.
-
+The Visualizer Studio and animated-lyrics experiment was reverted. These features are not part of the active product scope. Phase 3 browser playback remains the current playback foundation; no replacement playback experience was introduced.

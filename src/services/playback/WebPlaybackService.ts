@@ -31,10 +31,6 @@ interface AudioPermissionHandle {
   getFile: () => Promise<File>;
 }
 
-interface WindowWithWebKitAudioContext extends Window {
-  webkitAudioContext?: typeof AudioContext;
-}
-
 const INITIAL_STATE: PlaybackState = {
   status: 'idle',
   currentTrackId: null,
@@ -88,10 +84,6 @@ export class WebPlaybackService implements PlaybackService {
   private objectUrl?: string;
   private mediaArtworkUrl?: string;
   private mediaSessionTrackId?: string;
-  private audioContext?: AudioContext;
-  private mediaElementSource?: MediaElementAudioSourceNode;
-  private audioAnalyser?: AnalyserNode;
-  private audioAnalysisFailed = false;
   private loadedTrackId?: string;
   private activeSourceUrl?: string;
   private loadedTrackGeneration = 0;
@@ -145,78 +137,6 @@ export class WebPlaybackService implements PlaybackService {
 
   getOptions(): PlaybackOptions {
     return { ...this.options };
-  }
-
-  async resumeAudioAnalysis(): Promise<AnalyserNode | null> {
-    if (this.audioAnalysisFailed) return null;
-    if (!this.audioContext || !this.audioAnalyser) {
-      const ContextConstructor = typeof window !== 'undefined'
-        ? window.AudioContext ?? (window as WindowWithWebKitAudioContext).webkitAudioContext
-        : undefined;
-      if (!ContextConstructor) return null;
-
-      let context: AudioContext | undefined;
-      let source: MediaElementAudioSourceNode | undefined;
-      let analyser: AnalyserNode | undefined;
-      try {
-        context = new ContextConstructor();
-
-        // Resume before creating a MediaElementAudioSourceNode. If browser
-        // policy blocks the context, the audio element still uses its native
-        // output path because it has not yet been routed into Web Audio.
-        if (context.state === 'suspended') await context.resume();
-        if (context.state !== 'running') {
-          await context.close().catch(() => undefined);
-          return null;
-        }
-
-        analyser = context.createAnalyser();
-        analyser.fftSize = 2048;
-        analyser.smoothingTimeConstant = 0.82;
-        source = context.createMediaElementSource(this.audio);
-
-        // The only output path is source -> analyser -> destination. The same
-        // graph is reused for every visualizer and is never duplicated.
-        source.connect(analyser);
-        analyser.connect(context.destination);
-        this.audioContext = context;
-        this.mediaElementSource = source;
-        this.audioAnalyser = analyser;
-      } catch {
-        if (source && context) {
-          // The element is now routed through Web Audio. Keep its sound alive
-          // by connecting that same source directly to the running destination.
-          try {
-            source.disconnect();
-            source.connect(context.destination);
-            this.audioContext = context;
-            this.mediaElementSource = source;
-          } catch {
-            await context.close().catch(() => undefined);
-          }
-          this.audioAnalysisFailed = true;
-        } else if (context) {
-          await context.close().catch(() => undefined);
-        }
-        return null;
-      }
-    }
-
-    const context = this.audioContext;
-    const analyser = this.audioAnalyser;
-    if (!context || !analyser) return null;
-
-    // The browser may suspend an existing context after backgrounding the tab.
-    // This method is only called from an explicit user action, so it is a safe
-    // point to request a resume without creating another source node.
-    if (context.state === 'suspended') {
-      try {
-        await context.resume();
-      } catch {
-        return null;
-      }
-    }
-    return context.state === 'running' ? analyser : null;
   }
 
   subscribe = (listener: (state: PlaybackState) => void): (() => void) => {
@@ -576,12 +496,6 @@ export class WebPlaybackService implements PlaybackService {
     this.audio.removeAttribute('src');
     this.audio.load();
     this.releaseObjectUrl();
-    this.mediaElementSource?.disconnect();
-    this.audioAnalyser?.disconnect();
-    if (this.audioContext) await this.audioContext.close().catch(() => undefined);
-    this.audioContext = undefined;
-    this.mediaElementSource = undefined;
-    this.audioAnalyser = undefined;
     if (this.mediaArtworkUrl) URL.revokeObjectURL(this.mediaArtworkUrl);
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try {
