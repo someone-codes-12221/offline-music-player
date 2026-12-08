@@ -60,7 +60,7 @@ export function parseLrc(content: string): ParsedLyrics {
     }
 
     if (/^\s*\[[a-z]+:.*\]\s*$/i.test(rawLine)) continue;
-    if (rawLine.length > 0) untimed.push({ line: { timeMs: null, text: rawLine }, order: order++ });
+    untimed.push({ line: { timeMs: null, text: rawLine }, order: order++ });
   }
 
   timed.sort((a, b) => (a.line.timeMs ?? 0) - (b.line.timeMs ?? 0) || a.order - b.order);
