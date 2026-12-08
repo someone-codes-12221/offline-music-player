@@ -1,17 +1,24 @@
-import { useEffect, useRef, useState, type TouchEvent, type TransitionEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type TouchEvent, type TransitionEvent } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { MUSIC_CATEGORY_ITEMS, NAVIGATION_ITEMS } from '../../app/navigation';
 
 const CATEGORY_COUNT = MUSIC_CATEGORY_ITEMS.length;
-const CENTER_COPY_START = CATEGORY_COUNT;
-const TRACK_ITEMS = Array.from(
-  { length: CATEGORY_COUNT * 3 },
-  (_, index) => MUSIC_CATEGORY_ITEMS[index % CATEGORY_COUNT]!,
-);
+const BUFFER_CYCLES = 11;
+const TRACK_ITEM_COUNT = CATEGORY_COUNT * BUFFER_CYCLES;
+const CENTER_COPY_START = CATEGORY_COUNT * Math.floor(BUFFER_CYCLES / 2);
+const EDGE_BUFFER = CATEGORY_COUNT * 2;
+const REBASE_SHIFT = CATEGORY_COUNT * 5;
+const MAX_TRACK_POSITION = TRACK_ITEM_COUNT - EDGE_BUFFER - 3;
+
+const TRACK_ITEMS = Array.from({ length: TRACK_ITEM_COUNT }, (_, index) => ({
+  category: MUSIC_CATEGORY_ITEMS[index % CATEGORY_COUNT]!,
+  cycle: Math.floor(index / CATEGORY_COUNT),
+}));
 
 interface PendingCategorySelection {
   readonly trackIndex: number;
   readonly indicatorIndex: number;
+  readonly selectionId: number;
 }
 
 function positiveModulo(value: number, divisor: number): number {
@@ -36,26 +43,69 @@ export function BottomNavigation() {
   const selectedRouteIndex = routeCategoryIndex(location.search);
   const selectedCategory = MUSIC_CATEGORY_ITEMS[selectedRouteIndex];
   const initialIndicatorIndex = isLibraryRoute ? 1 : location.pathname === '/search' ? 4 : 0;
-  const [position, setPosition] = useState(
-    () => CENTER_COPY_START + (isLibraryRoute ? selectedRouteIndex : 0),
-  );
+  const initialPosition = CENTER_COPY_START + (isLibraryRoute ? selectedRouteIndex : 0);
+
+  const [position, setPosition] = useState(initialPosition);
+  const positionRef = useRef(initialPosition);
   const [indicatorIndex, setIndicatorIndex] = useState(initialIndicatorIndex);
   const [isRebasing, setIsRebasing] = useState(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const suppressNextClick = useRef(false);
   const pendingCategorySelection = useRef<PendingCategorySelection | null>(null);
+  const selectionId = useRef(0);
+  const rebaseFrame = useRef<number | null>(null);
 
   const homeItem = NAVIGATION_ITEMS.find((item) => item.id === 'home' && item.visible);
   const searchItem = NAVIGATION_ITEMS.find((item) => item.id === 'search' && item.visible);
 
-  // Keep direct links, refreshes, browser history and in-app routes in sync.
-  // A click-driven category change is handled in two coordinated motion stages below.
+  /**
+   * Move the virtual track while keeping a full buffer on both sides.
+   * The track repeats every five items, so shifting the physical position by
+   * five complete cycles preserves the exact visible category sequence.
+   */
+  const moveTrackTo = useCallback((requestedPosition: number) => {
+    let nextPosition = requestedPosition;
+    let didRebase = false;
+
+    while (nextPosition < EDGE_BUFFER) {
+      nextPosition += REBASE_SHIFT;
+      didRebase = true;
+    }
+    while (nextPosition > MAX_TRACK_POSITION) {
+      nextPosition -= REBASE_SHIFT;
+      didRebase = true;
+    }
+
+    positionRef.current = nextPosition;
+    setPosition(nextPosition);
+
+    if (didRebase) {
+      setIsRebasing(true);
+      if (rebaseFrame.current !== null) {
+        window.cancelAnimationFrame(rebaseFrame.current);
+      }
+      rebaseFrame.current = window.requestAnimationFrame(() => {
+        rebaseFrame.current = null;
+        setIsRebasing(false);
+      });
+    }
+  }, []);
+
+  useEffect(() => () => {
+    if (rebaseFrame.current !== null) {
+      window.cancelAnimationFrame(rebaseFrame.current);
+    }
+  }, []);
+
+  // Synchronise direct links, refreshes and browser history with the carousel.
+  // Gesture/click navigation updates positionRef before changing the route, so
+  // this only moves the track when an external route change selects another item.
   useEffect(() => {
     if (pendingCategorySelection.current) return;
 
     const frame = window.requestAnimationFrame(() => {
       if (isLibraryRoute) {
-        const currentCategoryIndex = positiveModulo(position, CATEGORY_COUNT);
+        const currentCategoryIndex = positiveModulo(positionRef.current, CATEGORY_COUNT);
         if (currentCategoryIndex !== selectedRouteIndex) {
           const forwardDistance = positiveModulo(
             selectedRouteIndex - currentCategoryIndex,
@@ -64,41 +114,47 @@ export function BottomNavigation() {
           const shortestDistance = forwardDistance <= CATEGORY_COUNT / 2
             ? forwardDistance
             : forwardDistance - CATEGORY_COUNT;
-          setPosition(position + shortestDistance);
+          moveTrackTo(positionRef.current + shortestDistance);
         }
         setIndicatorIndex(1);
         return;
       }
 
+      pendingCategorySelection.current = null;
       setIndicatorIndex(location.pathname === '/search' ? 4 : 0);
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [isLibraryRoute, location.pathname, location.search, position, selectedRouteIndex]);
+  }, [isLibraryRoute, location.pathname, location.search, moveTrackTo, selectedRouteIndex]);
 
   const openCategoryAt = (trackIndex: number) => {
+    const visibleSlot = trackIndex - positionRef.current;
+    if (visibleSlot < 0 || visibleSlot > 2) return;
+
     const category = MUSIC_CATEGORY_ITEMS[positiveModulo(trackIndex, CATEGORY_COUNT)];
     if (!category) return;
 
-    const visibleSlot = Math.max(0, Math.min(2, trackIndex - position));
-    const destinationIndicatorIndex = 1 + visibleSlot;
-
     if (
       isLibraryRoute
-      && positiveModulo(position, CATEGORY_COUNT) === selectedRouteIndex
+      && positiveModulo(positionRef.current, CATEGORY_COUNT) === selectedRouteIndex
       && visibleSlot === 0
     ) {
       return;
     }
 
+    const destinationIndicatorIndex = 1 + visibleSlot;
+    const nextSelectionId = selectionId.current + 1;
+    selectionId.current = nextSelectionId;
+
     if (prefersReducedMotion() || destinationIndicatorIndex === indicatorIndex) {
       pendingCategorySelection.current = null;
-      setPosition(trackIndex);
+      moveTrackTo(trackIndex);
       setIndicatorIndex(1);
     } else {
       pendingCategorySelection.current = {
         trackIndex,
         indicatorIndex: destinationIndicatorIndex,
+        selectionId: nextSelectionId,
       };
       setIndicatorIndex(destinationIndicatorIndex);
     }
@@ -110,12 +166,11 @@ export function BottomNavigation() {
     if (event.target !== event.currentTarget || event.propertyName !== 'transform') return;
 
     const pending = pendingCategorySelection.current;
-    if (!pending || pending.indicatorIndex !== indicatorIndex) return;
+    if (!pending || pending.selectionId !== selectionId.current) return;
+    if (pending.indicatorIndex !== indicatorIndex) return;
 
-    // Once the spotlight reaches the clicked category, slide the category strip
-    // underneath it and bring the same indicator back to the leftmost category slot.
     pendingCategorySelection.current = null;
-    setPosition(pending.trackIndex);
+    moveTrackTo(pending.trackIndex);
     setIndicatorIndex(1);
   };
 
@@ -136,25 +191,20 @@ export function BottomNavigation() {
 
     event.preventDefault();
     suppressNextClick.current = true;
-    window.setTimeout(() => { suppressNextClick.current = false; }, 400);
+    window.setTimeout(() => { suppressNextClick.current = false; }, 0);
 
-    const nextPosition = position + (deltaX < 0 ? 1 : -1);
+    // A swipe interrupts any pending icon-tap animation. Updating the ref
+    // synchronously means rapid/reversed gestures never use a stale React state.
+    pendingCategorySelection.current = null;
+    selectionId.current += 1;
+    const direction = deltaX < 0 ? 1 : -1;
+    const nextPosition = positionRef.current + direction;
     const category = MUSIC_CATEGORY_ITEMS[positiveModulo(nextPosition, CATEGORY_COUNT)];
     if (!category) return;
 
-    pendingCategorySelection.current = null;
-    setPosition(nextPosition);
+    moveTrackTo(nextPosition);
     setIndicatorIndex(1);
     navigate('/library?type=' + category.id);
-  };
-
-  const handleTrackTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget || event.propertyName !== 'transform') return;
-    if (position >= CENTER_COPY_START && position < CENTER_COPY_START + CATEGORY_COUNT) return;
-
-    setIsRebasing(true);
-    setPosition(CENTER_COPY_START + positiveModulo(position, CATEGORY_COUNT));
-    window.requestAnimationFrame(() => setIsRebasing(false));
   };
 
   return (
@@ -178,6 +228,7 @@ export function BottomNavigation() {
           }
           onClick={() => {
             pendingCategorySelection.current = null;
+            selectionId.current += 1;
             setIndicatorIndex(0);
           }}
         >
@@ -195,16 +246,18 @@ export function BottomNavigation() {
       >
         <div
           className={'category-navigation__track' + (isRebasing ? ' is-rebasing' : '')}
-          style={{ transform: 'translate3d(-' + (position * 100 / (CATEGORY_COUNT * 3)) + '%, 0, 0)' }}
-          onTransitionEnd={handleTrackTransitionEnd}
+          data-track-position={position}
+          style={{
+            transform: 'translate3d(-' + (position * 100 / TRACK_ITEM_COUNT) + '%, 0, 0)',
+          }}
         >
-          {TRACK_ITEMS.map((category, index) => {
+          {TRACK_ITEMS.map(({ category, cycle }, index) => {
             const Icon = category.icon;
             const isVisible = index >= position && index < position + 3;
             const isActive = isLibraryRoute && isVisible && category.id === selectedCategory?.id;
             return (
               <button
-                key={index}
+                key={category.id + '-' + cycle}
                 className={'category-navigation__item' + (isActive ? ' is-active' : '')}
                 type="button"
                 aria-label={category.label}
@@ -235,6 +288,7 @@ export function BottomNavigation() {
           }
           onClick={() => {
             pendingCategorySelection.current = null;
+            selectionId.current += 1;
             setIndicatorIndex(4);
           }}
         >
