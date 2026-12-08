@@ -4,9 +4,9 @@ A mobile-first, local-first music player web app for music stored on the user's 
 
 ## Current status
 
-**Phase 2 implements a real browser-local music library.** Users can choose supported folders or individual audio files, extract metadata and embedded cover art, browse Songs/Albums/Artists/Favourites, search locally, favourite items, exclude tracks/folders and manually refresh configured folders.
+**Phase 3 implements browser-local playback on top of the Phase 2 music library.** One shared browser audio engine powers play/pause, next/previous, seeking, volume, speed, queue management, shuffle/repeat, local listening history and resume positions. The app includes a persistent mini-player, a full Now Playing experience, a sleep timer and browser Media Session actions where supported.
 
-This phase does **not** implement audio playback, the queue, Now Playing, playlists, background audio or native Android storage APIs.
+The app plays local tracks only. It does not use streaming services, remote music APIs, accounts or cloud storage. Playlists remain a Phase 4 feature, while native Android background playback and device integration remain future work.
 
 ## Technology
 
@@ -43,6 +43,21 @@ Removing a configured folder removes its scan source, not original files or prev
 ## Manual scanning
 
 Scanning starts only after folder/file selection or a manual Refresh action. The app does not scan the device or run continuous background scans. Folder and individual file handles are rechecked before refresh; revoked permission is reported and must be granted again. Fallback folders require reselection to refresh. Fallback individual-file snapshots are not re-scanned from their original device location; import the files again to update them.
+
+## Browser playback and source handling
+
+One app-scoped playback service owns one HTML audio element. The mini-player, Now Playing screen and queue use the same service, so changing pages does not create a second player or reset playback.
+
+When a track starts, the player resolves only that track's existing Phase 2 source record:
+
+- File-handle sources are checked for read permission, then read from the original file and exposed to the audio element through a temporary object URL.
+- Phase 2 fallback imports reuse the Blob already stored locally in IndexedDB. Playback does not create another persistent audio copy.
+- Temporary object URLs are revoked when tracks change or the service is disposed.
+- Missing files and expired access produce an error instead of a fake playback state. The user may need to grant access again or reselect/re-import the affected file.
+
+The queue, shuffle/repeat modes, playback preferences, listening history and per-track resume positions stay in local IndexedDB. Playback history begins only after a real browser playing event. No audio or listening data is uploaded.
+
+Browser playback is not a native Android media service. Media Session metadata and transport actions are best-effort; they do not guarantee lock-screen or notification controls, background continuity, headset/Bluetooth integration or audio-focus handling. Crossfade is unavailable in the current web engine, and gapless playback cannot be guaranteed across browsers, codecs and devices.
 
 ## Requirements
 
@@ -87,6 +102,9 @@ Repository setting required: open **Settings → Pages → Build and deployment 
 - Imported fallback files consume the browser origin's quota; very large libraries can exceed it.
 - Metadata parser coverage depends on tags actually present in each file. Not every bitrate/sample-rate field or artwork block exists.
 - Track lists are currently rendered as a plain list; virtualisation and deeper album/artist pages are future library polish.
-- Playlists remain a placeholder. There is no playback engine or Android MediaStore/SAF integration yet.
+- Playlists remain a placeholder; playlist creation and editing are planned for Phase 4.
+- Physical audio checks on Android browsers, file-permission recovery and real-device background behaviour remain outstanding.
+- Native Android MediaStore/SAF access, background playback, notifications and audio focus are not implemented.
+- Browser crossfade is unavailable and gapless transitions are not guaranteed.
 
 See `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` and `docs/DEVELOPMENT_ROADMAP.md` for implementation boundaries.

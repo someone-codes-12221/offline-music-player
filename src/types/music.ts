@@ -73,6 +73,8 @@ export interface PersistedPlaybackState {
   id: 'current';
   currentTrackId: string | null;
   queueTrackIds: string[];
+  /** Queue order before shuffle; optional for records written by earlier versions. */
+  sourceOrderTrackIds?: string[];
   shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
   playbackRate: number;

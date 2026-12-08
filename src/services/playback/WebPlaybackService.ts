@@ -89,6 +89,7 @@ export class WebPlaybackService implements PlaybackService {
   private loadGeneration = 0;
   private historyId?: string;
   private historyTrackId?: string;
+  private historyStartPromise?: Promise<string>;
   private historyListenedMs = 0;
   private lastHistoryPosition = 0;
   private lastHistoryWrite = 0;
@@ -153,19 +154,24 @@ export class WebPlaybackService implements PlaybackService {
     this.setLibraryTracks(snapshot.tracks);
     this.options = options;
     const queueTrackIds = (saved?.queueTrackIds ?? []).filter((id) => this.tracks.has(id));
-    this.sourceOrder = [...queueTrackIds];
     const currentTrackId = saved?.currentTrackId && this.tracks.has(saved.currentTrackId)
       ? saved.currentTrackId
       : null;
+    const restoredQueueTrackIds = currentTrackId && !queueTrackIds.includes(currentTrackId)
+      ? [currentTrackId, ...queueTrackIds]
+      : queueTrackIds;
+    this.sourceOrder = (saved?.sourceOrderTrackIds ?? queueTrackIds)
+      .filter((id) => this.tracks.has(id) && restoredQueueTrackIds.includes(id));
+    for (const id of restoredQueueTrackIds) {
+      if (!this.sourceOrder.includes(id)) this.sourceOrder.push(id);
+    }
     this.audio.volume = saved?.volume ?? 0.8;
     this.audio.muted = saved?.muted ?? false;
     this.audio.playbackRate = saved?.playbackRate ?? 1;
     this.state = {
       ...INITIAL_STATE,
       currentTrackId,
-      queueTrackIds: currentTrackId
-        ? [currentTrackId, ...queueTrackIds.filter((id) => id !== currentTrackId)]
-        : queueTrackIds,
+      queueTrackIds: restoredQueueTrackIds,
       shuffleMode: saved?.shuffleMode ?? 'off',
       repeatMode: saved?.repeatMode ?? 'off',
       playbackRate: saved?.playbackRate ?? 1,
@@ -465,6 +471,8 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   async destroy(): Promise<void> {
+    this.persistResumePosition();
+    this.persistHistory(false, true);
     this.cancelSleepTimer();
     this.audio.pause();
     this.audio.removeEventListener('timeupdate', this.onTimeUpdate);
@@ -510,6 +518,7 @@ export class WebPlaybackService implements PlaybackService {
     void savePlaybackState({
       currentTrackId: state.currentTrackId,
       queueTrackIds: state.queueTrackIds,
+      sourceOrderTrackIds: this.sourceOrder,
       shuffleMode: state.shuffleMode,
       repeatMode: state.repeatMode,
       playbackRate: state.playbackRate,
@@ -518,15 +527,34 @@ export class WebPlaybackService implements PlaybackService {
     }).catch(() => undefined);
   }
 
+  private persistHistory(completed = false, resetSession = false): void {
+    const historyId = this.historyId;
+    const pendingStart = this.historyStartPromise;
+    const listenedMs = this.historyListenedMs;
+
+    if (historyId) {
+      void updateListeningHistory(historyId, listenedMs, completed).catch(() => undefined);
+    } else if (pendingStart) {
+      void pendingStart
+        .then((id) => updateListeningHistory(id, listenedMs, completed))
+        .catch(() => undefined);
+    }
+
+    if (resetSession) {
+      this.historyId = undefined;
+      this.historyTrackId = undefined;
+      this.historyStartPromise = undefined;
+      this.historyListenedMs = 0;
+      this.lastHistoryPosition = 0;
+      this.lastHistoryWrite = 0;
+    }
+  }
+
   private async activateTrack(trackId: string, userInitiated: boolean, autoplay: boolean): Promise<void> {
     const generation = ++this.loadGeneration;
-    this.historyId = undefined;
-    this.historyTrackId = undefined;
-    this.historyListenedMs = 0;
-    this.lastHistoryPosition = 0;
-    this.lastHistoryWrite = 0;
+    this.persistResumePosition();
+    this.persistHistory(false, true);
     this.lastResumeWrite = 0;
-    if (this.historyId) void updateListeningHistory(this.historyId, this.historyListenedMs, false).catch(() => undefined);
     this.audio.pause();
     const track = this.tracks.get(trackId) ?? await getTrackRecord(trackId);
     if (!track) {
@@ -673,11 +701,11 @@ export class WebPlaybackService implements PlaybackService {
     const currentTime = this.audio.currentTime || 0;
     const duration = Number.isFinite(this.audio.duration) ? this.audio.duration * 1000 : this.state.durationMs;
     this.update({ positionMs: currentTime * 1000, durationMs: duration, isBuffering: false });
-    if (this.historyId && this.historyTrackId === this.state.currentTrackId && this.state.status === 'playing') {
+    if (this.historyTrackId === this.state.currentTrackId && this.state.status === 'playing') {
       const delta = Math.abs(currentTime - this.lastHistoryPosition) * 1000;
       this.historyListenedMs += Math.min(delta, 2500);
       this.lastHistoryPosition = currentTime;
-      if (Date.now() - this.lastHistoryWrite > 15_000) {
+      if (this.historyId && Date.now() - this.lastHistoryWrite > 15_000) {
         this.lastHistoryWrite = Date.now();
         void updateListeningHistory(this.historyId, this.historyListenedMs, false).catch(() => undefined);
       }
@@ -726,8 +754,12 @@ export class WebPlaybackService implements PlaybackService {
     const trackId = this.state.currentTrackId;
     if (trackId && this.historyTrackId !== trackId) {
       this.historyTrackId = trackId;
-      void startListeningHistory(trackId).then((id) => {
-        if (this.historyTrackId === trackId) this.historyId = id;
+      const pendingStart = startListeningHistory(trackId);
+      this.historyStartPromise = pendingStart;
+      void pendingStart.then((id) => {
+        if (this.historyTrackId === trackId && this.historyStartPromise === pendingStart) {
+          this.historyId = id;
+        }
       }).catch(() => undefined);
     }
     this.lastHistoryPosition = this.audio.currentTime;
@@ -736,6 +768,8 @@ export class WebPlaybackService implements PlaybackService {
   private onPause = (): void => {
     if (this.audio.ended) return;
     if (this.state.status === 'loading') return;
+    this.persistResumePosition();
+    this.persistHistory(false);
     this.update({ status: this.state.currentTrackId ? 'paused' : 'idle', isBuffering: false });
   };
 
@@ -743,21 +777,25 @@ export class WebPlaybackService implements PlaybackService {
   private onCanPlay = (): void => this.update({ isBuffering: false });
 
   private onEnded = (): void => {
-    if (this.historyId) void updateListeningHistory(this.historyId, this.historyListenedMs, true).catch(() => undefined);
     if (this.sleepStopAfterTrack) {
+      this.persistHistory(true, true);
       this.sleepStopAfterTrack = false;
       void this.stopForSleepTimer();
       return;
     }
     if (this.state.repeatMode === 'one' && this.state.currentTrackId) {
+      this.persistHistory(true);
       this.audio.currentTime = 0;
       void this.audio.play().catch((error) => this.update({ status: 'error', error: audioErrorMessage(error) }));
       return;
     }
+    this.persistHistory(true, true);
     void this.advance(false);
   };
 
   private onError = (): void => {
+    this.persistResumePosition();
+    this.persistHistory(false);
     const mediaError = this.audio.error;
     if (mediaError?.code === 1) return;
     const message = mediaError?.code === 4

@@ -102,3 +102,12 @@
 **Decision:** Register metadata, transport and seek actions only where navigator.mediaSession is available, and document OS/browser-specific limitations.
 
 **Reason:** Media Session availability does not itself provide a reliable Android foreground service, notification controls, audio focus or Bluetooth lifecycle events.
+
+
+## D-024 — Persist the queue cursor and source order
+**Decision:** Restore the saved current track at its original index in the queue and persist the pre-shuffle source order separately.  
+**Reason:** Reloading must not replay tracks that were already before the current track, and disabling shuffle after a reload must recover the original queue order.
+
+## D-025 — Flush measured listening sessions at lifecycle boundaries
+**Decision:** Accumulate listening duration from real audio time updates and flush the active session on pause, track changes, completion and service disposal. A pause/resume cycle remains one playback session.  
+**Reason:** Short listening sessions must not be lost between periodic writes, and play counts must not increase because a user resumes the same track.

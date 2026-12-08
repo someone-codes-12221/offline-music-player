@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
 import {
   getListeningHistory,
+  getPlaybackState,
   getTrackPlaybackStats,
   getTrackResumePosition,
   openLibraryDatabase,
@@ -125,6 +126,49 @@ describe('WebPlaybackService', () => {
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
   });
 
+  it('flushes measured listening time on pause without counting resume as a new play', async () => {
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    await waitFor(async () => expect(await getListeningHistory()).toHaveLength(1));
+    audio.currentTime = 12;
+    audio.dispatchEvent(new Event('timeupdate'));
+    await service.pause();
+
+    await waitFor(async () => {
+      const history = await getListeningHistory();
+      expect(history[0]?.listenedMs).toBe(12_000);
+    });
+
+    await service.play();
+    await waitFor(async () => {
+      const stats = await getTrackPlaybackStats();
+      expect(stats.get(firstTrack.id)?.playCount).toBe(1);
+    });
+    expect(await getListeningHistory()).toHaveLength(1);
+  });
+
+  it('flushes listening time when skipping before the periodic history write', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+
+    await waitFor(async () => expect(await getListeningHistory()).toHaveLength(1));
+    audio.currentTime = 4;
+    audio.dispatchEvent(new Event('timeupdate'));
+    await service.skipToNext();
+
+    await waitFor(async () => expect(await getListeningHistory()).toHaveLength(2));
+    const firstHistory = (await getListeningHistory()).find((entry) => entry.trackId === firstTrack.id);
+    expect(firstHistory?.listenedMs).toBe(4_000);
+  });
+
   it('records actual playback starts in local track statistics and history', async () => {
     await saveTrack(firstTrack);
     service = new WebPlaybackService(createAudio());
@@ -235,6 +279,59 @@ describe('WebPlaybackService', () => {
     expect(service.getState().queueTrackIds).toEqual([firstTrack.id, secondTrack.id, thirdTrack.id]);
     await service.setShuffleMode('smart');
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
+  });
+
+  it('restores the current queue cursor without replaying tracks before it', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    await saveTrack(thirdTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack, thirdTrack], firstTrack.id);
+    await service.skipToNext();
+
+    await waitFor(async () => {
+      expect((await getPlaybackState())?.currentTrackId).toBe(secondTrack.id);
+    });
+
+    await service.destroy();
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
+    expect(service.getState().queueTrackIds).toEqual([firstTrack.id, secondTrack.id, thirdTrack.id]);
+    await service.skipToNext();
+    expect(service.getState().currentTrackId).toBe(thirdTrack.id);
+  });
+
+  it('restores the original queue order when shuffle is disabled after reload', async () => {
+    const tracks = [
+      firstTrack,
+      secondTrack,
+      thirdTrack,
+      { ...thirdTrack, id: 'track-d', title: 'Fourth track', fileName: 'fourth.mp3' },
+    ];
+    for (const track of tracks) await saveTrack(track);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      service = new WebPlaybackService(createAudio());
+      await service.initialize();
+      await service.playContext(tracks, firstTrack.id);
+      await service.setShuffleMode('normal');
+      expect(service.getState().queueTrackIds).not.toEqual(tracks.map((track) => track.id));
+
+      await waitFor(async () => {
+        expect((await getPlaybackState())?.sourceOrderTrackIds).toEqual(tracks.map((track) => track.id));
+      });
+      await service.destroy();
+      service = new WebPlaybackService(createAudio());
+      await service.initialize();
+      await service.setShuffleMode('off');
+
+      expect(service.getState().queueTrackIds).toEqual(tracks.map((track) => track.id));
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it('advances on track completion and respects repeat all, repeat one and repeat off', async () => {
