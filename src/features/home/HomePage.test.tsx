@@ -97,10 +97,10 @@ describe('HomePage', () => {
       const date = addedRow?.querySelector('time');
 
       expect(addedRow).not.toBeNull();
-      expect(getComputedStyle(addedRow!).minWidth).toBe('0px');
-      expect(getComputedStyle(details!).minWidth).toBe('0px');
+      expect(getComputedStyle(addedRow!).minWidth).toBe('0');
+      expect(getComputedStyle(details!).minWidth).toBe('0');
       expect(getComputedStyle(title!).textOverflow).toBe('ellipsis');
-      expect(getComputedStyle(date!).minWidth).toBe('0px');
+      expect(getComputedStyle(date!).minWidth).toBe('0');
       expect(date?.textContent?.trim()).not.toBe('');
       expect(getComputedStyle(container.querySelector('.recent-carousel')!).overflowX).toBe('auto');
     } finally {
