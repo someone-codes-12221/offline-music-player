@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
@@ -136,7 +136,7 @@ describe('NowPlayingScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open queue' }));
 
     expect(screen.getByRole('region', { name: 'Playback queue' })).toBeInTheDocument();
-    expect(screen.getByText('NOW PLAYING')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Playback queue' })).getByText('NOW PLAYING')).toBeInTheDocument();
     expect(screen.getByText('Next in line')).toBeInTheDocument();
   });
 

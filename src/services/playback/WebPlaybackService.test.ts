@@ -106,7 +106,7 @@ function createAudio(autoMetadata = true): TestAudio {
   };
   audio.dispatchEnded = () => {
     ended = true;
-    audio.dispatchEnded();
+    audio.dispatchEvent(new Event('ended'));
   };
 
   audio.play = vi.fn(async () => {
