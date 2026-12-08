@@ -100,12 +100,14 @@ export function createTrackLyrics(
   trackId: string,
   source: TrackLyricsRecord['source'],
   parsed: ParsedLyrics,
+  rawText = parsed.lines.map((line) => line.text).join('\n'),
 ): TrackLyricsRecord {
   return {
     trackId,
     source,
     synced: parsed.synced,
     lines: parsed.lines,
+    rawText,
     metadata: parsed.metadata,
     updatedAt: new Date().toISOString(),
   };
