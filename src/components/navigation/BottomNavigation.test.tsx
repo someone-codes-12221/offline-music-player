@@ -163,6 +163,9 @@ describe('BottomNavigation', () => {
       expect(screen.getByTestId('current-route')).toHaveTextContent(
         '/library?type=' + sequence[selectedIndex]!.toLowerCase(),
       );
+      expect(screen.getByTestId('library-section')).toHaveTextContent(
+        sequence[selectedIndex]!.toLowerCase(),
+      );
       expect(visibleCategoryLabels(container)).toEqual([
         sequence[selectedIndex]!,
         sequence[(selectedIndex + 1) % sequence.length]!,
@@ -177,6 +180,9 @@ describe('BottomNavigation', () => {
 
       expect(screen.getByTestId('current-route')).toHaveTextContent(
         '/library?type=' + sequence[selectedIndex]!.toLowerCase(),
+      );
+      expect(screen.getByTestId('library-section')).toHaveTextContent(
+        sequence[selectedIndex]!.toLowerCase(),
       );
       expect(visibleCategoryLabels(container)).toEqual([
         sequence[selectedIndex]!,
