@@ -4,7 +4,6 @@ import {
   Disc3, Heart, ListMusic, Mic2, MoreHorizontal, Music2, Play, RefreshCw,
   Folder, FolderMinus, FolderPlus, FileAudio, AlertCircle, Check, X,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Artwork } from '../../components/common/Artwork';
 import type { LibraryAlbum, LibraryArtist, LibraryFolder, LibrarySnapshot, LibraryTrack, ScanStats } from '../../types/library';
@@ -25,14 +24,6 @@ import './library.css';
 type LibrarySection = 'songs' | 'albums' | 'artists' | 'playlists' | 'favourites';
 type PickerMode = 'new-folder' | 'files' | { refreshFolderId: string };
 type FileWithPath = File & { webkitRelativePath?: string };
-
-const SECTIONS: Array<{ id: LibrarySection; label: string; icon: LucideIcon }> = [
-  { id: 'songs', label: 'Songs', icon: Music2 },
-  { id: 'albums', label: 'Albums', icon: Disc3 },
-  { id: 'artists', label: 'Artists', icon: Mic2 },
-  { id: 'playlists', label: 'Playlists', icon: ListMusic },
-  { id: 'favourites', label: 'Favourites', icon: Heart },
-];
 
 function initialStats(): ScanStats {
   return { discovered: 0, processed: 0, imported: 0, updated: 0, skipped: 0, failed: 0, currentFile: '', errors: [] };
@@ -58,31 +49,21 @@ function errorMessage(error: unknown): string {
 
 export function LibraryPage() {
   const playback = usePlayback();
-  const [selectedSection, setSelectedSection] = useState<LibrarySection>('songs');
   const [listLimits, setListLimits] = useState<Record<LibrarySection, number>>({
     songs: 80, albums: 80, artists: 80, playlists: 80, favourites: 80,
   });
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const requestedSection = searchParams.get('type');
   const activeSection: LibrarySection =
-    requestedSection === 'songs' || requestedSection === 'albums' || requestedSection === 'artists'
+    requestedSection === 'songs' || requestedSection === 'albums' || requestedSection === 'artists' ||
+    requestedSection === 'playlists' || requestedSection === 'favourites'
       ? requestedSection
-      : selectedSection;
+      : 'songs';
   const listLimit = listLimits[activeSection];
   const loadMore = () => setListLimits((limits) => ({
     ...limits,
     [activeSection]: limits[activeSection] + 80,
   }));
-  const chooseSection = (section: LibrarySection) => {
-    setSelectedSection(section);
-    if (searchParams.has('type')) {
-      setSearchParams((current) => {
-        const next = new URLSearchParams(current);
-        next.delete('type');
-        return next;
-      }, { replace: true });
-    }
-  };
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>();
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -459,21 +440,7 @@ export function LibraryPage() {
         </section>
       ) : (
         <>
-          <div className="library-tabs-wrap">
-            <div className="library-tabs" role="tablist" aria-label="Library sections">
-              {SECTIONS.map((section) => {
-                const Icon = section.icon;
-                const active = section.id === activeSection;
-                return (
-                  <button key={section.id} id={'tab-' + section.id} type="button" role="tab" aria-selected={active} aria-controls="library-panel" className={'library-tab' + (active ? ' is-active' : '')} onClick={() => chooseSection(section.id)}>
-                    <Icon size={16} strokeWidth={1.65} aria-hidden="true" /><span>{section.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <section className="library-panel" id="library-panel" role="tabpanel" aria-labelledby={'tab-' + activeSection} tabIndex={0}>
+          <section className="library-panel">
             <div className="library-panel__topline">
               <span className="eyebrow">BROWSE / {activeSection.toUpperCase()}</span>
               <span className="library-panel__count">{activeSection === 'songs' ? visibleTracks.length : activeSection === 'albums' ? snapshot?.albums.length ?? 0 : activeSection === 'artists' ? snapshot?.artists.length ?? 0 : activeSection === 'favourites' ? 'SAVED' : '—'}</span>

@@ -8,7 +8,6 @@ import { AppShell } from './AppShell';
 
 vi.mock('../../features/playback/PlaybackContext', () => ({ usePlayback: vi.fn() }));
 vi.mock('../../features/playback/NowPlayingScreen', () => ({ NowPlayingScreen: () => null }));
-vi.mock('../common/Artwork', () => ({ Artwork: () => <span aria-hidden="true" /> }));
 
 const mockedUsePlayback = vi.mocked(usePlayback);
 const track = {
@@ -38,18 +37,17 @@ function renderAppShell(currentTrack: LibraryTrack | null) {
         <Route element={<AppShell />}>
           <Route index element={<p>Home page</p>} />
           <Route path="library" element={<p>Library page</p>} />
+          <Route path="search" element={<p>Search page</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
   );
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
+beforeEach(() => { vi.clearAllMocks(); });
 
 describe('AppShell mini-player dock', () => {
-  it('keeps the mini-player separate from navigation flow on narrow screens and across routes', () => {
+  it('keeps the mini-player separate from navigation flow across destinations', () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
     try {
@@ -63,11 +61,14 @@ describe('AppShell mini-player dock', () => {
       expect(container.querySelector('.app-content')).toHaveClass('app-content--with-mini-player');
       expect(screen.getByRole('complementary', { name: 'Now playing' })).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('link', { name: 'Library' }));
-
+      fireEvent.click(screen.getByRole('button', { name: 'Songs' }));
       expect(screen.getByText('Library page')).toBeInTheDocument();
       expect(container.querySelector('.mini-player-dock')).toBe(dock);
       expect(container.querySelector('.bottom-navigation')).toBe(navigation);
+
+      fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+      expect(screen.getByText('Search page')).toBeInTheDocument();
+      expect(container.querySelector('.mini-player-dock')).toBe(dock);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }
@@ -75,7 +76,6 @@ describe('AppShell mini-player dock', () => {
 
   it('removes the dock and reserved page space when no track is playing', () => {
     const { container } = renderAppShell(null);
-
     expect(container.querySelector('.mini-player-dock')).toBeNull();
     expect(container.querySelector('.app-content')).not.toHaveClass('app-content--with-mini-player');
   });
