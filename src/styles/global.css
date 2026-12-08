@@ -488,3 +488,28 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
     width: 38px;
   }
 }
+
+
+/* Hide scrollbar artwork without disabling scrolling in any direction. */
+*,
+*::before,
+*::after {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+}
+
+/* Eleven repeated cycles provide a generous symmetric buffer around the
+   selected three-item window. Each item remains one third of the viewport. */
+.category-navigation__track {
+  width: 1833.333333%;
+}
+
+.category-navigation__item {
+  flex: 0 0 1.8181818%;
+}
