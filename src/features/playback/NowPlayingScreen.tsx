@@ -99,7 +99,7 @@ export function NowPlayingScreen() {
   const [artworkPalettes, setArtworkPalettes] = useState<Record<string, string>>({});
   const [favouriteOverrides, setFavouriteOverrides] = useState<Record<string, boolean>>({});
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([]);
-  const palette = currentTrack?.artworkId ? artworkPalettes[currentTrack.artworkId] ?? DEFAULT_ARTWORK_ACCENT : DEFAULT_ARTWORK_ACCENT;
+  const palette = currentTrack?.artworkId ? artworkPalettes[currentTrack.artworkId] ?? artworkAccentCache.get(currentTrack.artworkId) ?? DEFAULT_ARTWORK_ACCENT : DEFAULT_ARTWORK_ACCENT;
   const favourite = currentTrack
     ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite)
     : false;
@@ -110,10 +110,7 @@ export function NowPlayingScreen() {
     let objectUrl: string | undefined;
     if (!activeArtworkId) return;
     const cachedAccent = artworkAccentCache.get(activeArtworkId);
-    if (cachedAccent) {
-      setArtworkPalettes((previous) => ({ ...previous, [activeArtworkId]: cachedAccent }));
-      return;
-    }
+    if (cachedAccent) return;
     void getArtwork(activeArtworkId).then((record) => {
       if (!record || cancelled) return;
       objectUrl = URL.createObjectURL(record.blob);
