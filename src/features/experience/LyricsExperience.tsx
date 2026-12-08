@@ -145,7 +145,8 @@ export function LyricsExperience() {
       const style = nextRandomStyle(settings.style, settings.recentStyles);
       queueMicrotask(() => void updateSettings({ style, recentStyles: [style, ...settings.recentStyles].slice(0, 4) }));
     } else if (settings.selectionMode === 'random' && settings.lockedStyle) {
-      if (settings.style !== settings.lockedStyle) queueMicrotask(() => void updateSettings({ style: settings.lockedStyle }));
+      const lockedStyle = settings.lockedStyle;
+      if (settings.style !== lockedStyle) queueMicrotask(() => void updateSettings({ style: lockedStyle }));
     }
   }, [effectiveTrackId, settingsReady, settings.selectionMode, settings.lockedStyle, settings.style, settings.recentStyles, updateSettings]);
 
