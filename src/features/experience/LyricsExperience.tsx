@@ -76,9 +76,10 @@ export function LyricsExperience() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [analysisMessage, setAnalysisMessage] = useState('');
-  const [artworkBackground, setArtworkBackground] = useState<string | null>(null);
+  const [artworkBackground, setArtworkBackground] = useState<{ trackId: string; url: string } | null>(null);
   const [message, setMessage] = useState('');
   const audioGlowRef = useRef<HTMLDivElement>(null);
   const lastRandomTrack = useRef<string | null>(null);
@@ -107,31 +108,23 @@ export function LyricsExperience() {
     return () => { active = false; };
   }, []);
 
-  useEffect(() => {
-    if (!selectionPinned.current) setSelectedTrackId(currentTrack?.id ?? null);
-  }, [currentTrack?.id]);
+  const effectiveTrackId = selectionPinned.current
+    ? selectedTrackId
+    : currentTrack?.id ?? selectedTrackId ?? tracks[0]?.id ?? null;
 
   useEffect(() => {
-    if (!selectedTrackId) {
-      setLyrics(null);
-      setLoadedLyricsTrackId(null);
-      setEditorValue('');
-      return;
-    }
+    if (!effectiveTrackId) return;
     let active = true;
-    setLyrics(null);
-    setLoadedLyricsTrackId(null);
-    setEditorValue('');
-    void getTrackLyrics(selectedTrackId).then((record) => {
+    void getTrackLyrics(effectiveTrackId).then((record) => {
       if (!active) return;
       setLyrics(record ?? null);
       setEditorValue(record?.rawText ?? '');
-      setLoadedLyricsTrackId(selectedTrackId);
+      setLoadedLyricsTrackId(effectiveTrackId);
     }).catch((error: unknown) => {
-      if (active) { setLyrics(null); setLoadedLyricsTrackId(selectedTrackId); setMessage(readableError(error)); }
+      if (active) { setLyrics(null); setLoadedLyricsTrackId(effectiveTrackId); setMessage(readableError(error)); }
     });
     return () => { active = false; };
-  }, [selectedTrackId]);
+  }, [effectiveTrackId]);
 
   const updateSettings = useCallback(async (patch: Partial<LyricsSettings>) => {
     const next = { ...settings, ...patch };
@@ -146,15 +139,15 @@ export function LyricsExperience() {
   }, [settings]);
 
   useEffect(() => {
-    if (!settingsReady || !selectedTrackId || lastRandomTrack.current === selectedTrackId) return;
-    lastRandomTrack.current = selectedTrackId;
+    if (!settingsReady || !effectiveTrackId || lastRandomTrack.current === effectiveTrackId) return;
+    lastRandomTrack.current = effectiveTrackId;
     if (settings.selectionMode === 'random' && !settings.lockedStyle) {
       const style = nextRandomStyle(settings.style, settings.recentStyles);
-      void updateSettings({ style, recentStyles: [style, ...settings.recentStyles].slice(0, 4) });
+      queueMicrotask(() => void updateSettings({ style, recentStyles: [style, ...settings.recentStyles].slice(0, 4) }));
     } else if (settings.selectionMode === 'random' && settings.lockedStyle) {
-      if (settings.style !== settings.lockedStyle) void updateSettings({ style: settings.lockedStyle });
+      if (settings.style !== settings.lockedStyle) queueMicrotask(() => void updateSettings({ style: settings.lockedStyle }));
     }
-  }, [selectedTrackId, settingsReady, settings.selectionMode, settings.lockedStyle, settings.style, settings.recentStyles, updateSettings]);
+  }, [effectiveTrackId, settingsReady, settings.selectionMode, settings.lockedStyle, settings.style, settings.recentStyles, updateSettings]);
 
   useEffect(() => {
     const element = audioGlowRef.current;
@@ -190,48 +183,54 @@ export function LyricsExperience() {
     };
   }, [analyser, settings.audioReactive, state.status]);
 
-  useEffect(() => {
-    if (!currentTrack && !selectedTrackId && tracks[0]) setSelectedTrackId(tracks[0].id);
-  }, [currentTrack, selectedTrackId, tracks]);
-
   const selectedTrack = useMemo(
-    () => tracks.find((track) => track.id === selectedTrackId) ?? (currentTrack?.id === selectedTrackId ? currentTrack : null),
-    [tracks, selectedTrackId, currentTrack],
+    () => tracks.find((track) => track.id === effectiveTrackId) ?? (currentTrack?.id === effectiveTrackId ? currentTrack : null),
+    [tracks, effectiveTrackId, currentTrack],
   );
-  const isCurrentTrack = Boolean(currentTrack && selectedTrackId === currentTrack.id);
+  const isCurrentTrack = Boolean(currentTrack && effectiveTrackId === currentTrack.id);
   const currentIndex = lyrics?.synced && isCurrentTrack ? activeLyricIndex(lyrics.lines, state.positionMs) : -1;
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | undefined;
-    setArtworkBackground(null);
     if (!selectedTrack?.artworkId) return () => { active = false; };
     void getArtwork(selectedTrack.artworkId).then((record) => {
       if (!record || !active) return;
       objectUrl = URL.createObjectURL(record.blob);
-      setArtworkBackground(objectUrl);
+      setArtworkBackground({ trackId: selectedTrack.id, url: objectUrl });
     }).catch(() => undefined);
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [selectedTrack?.artworkId]);
+  }, [selectedTrack?.id, selectedTrack?.artworkId]);
   const customLyricsPresets = customPresets.filter((preset): preset is Extract<ExperiencePreset, { kind: 'lyrics' }> => preset.kind === 'lyrics');
   const presetOptions = [
     ...LYRICS_PRESETS.map((preset) => ({ ...preset, kind: 'builtin' as const })),
     ...customLyricsPresets.map((preset) => ({ id: preset.id, name: preset.name, settings: preset.settings, kind: 'custom' as const })),
   ];
-  const lyricsReady = loadedLyricsTrackId === selectedTrackId;
+  const lyricsReady = loadedLyricsTrackId === effectiveTrackId;
 
   const changeTrack = (id: string) => {
     selectionPinned.current = true;
     setSelectedTrackId(id || null);
+    setEditorOpen(false);
     setMessage('');
   };
 
   const followPlayingTrack = () => {
     selectionPinned.current = false;
     setSelectedTrackId(currentTrack?.id ?? null);
+    setEditorOpen(false);
+  };
+
+  const toggleLyricsEditor = () => {
+    if (!effectiveTrackId || !lyricsReady) return;
+    if (!editorOpen) {
+      setEditingTrackId(effectiveTrackId);
+      setEditorValue(lyrics?.rawText ?? '');
+    }
+    setEditorOpen((open) => !open);
   };
 
   const changeStyle = (style: LyricsStyle) => {
@@ -261,38 +260,39 @@ export function LyricsExperience() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (!selectedTrackId) { setMessage('Select a library track before importing lyrics.'); return; }
+    if (!effectiveTrackId) { setMessage('Select a library track before importing lyrics.'); return; }
     try {
       const raw = await file.text();
       const parsed = parseLyricsFile(raw, file.name);
       const source = /\.lrc$/i.test(file.name) ? 'lrc' : 'text';
-      const next = createTrackLyrics(selectedTrackId, source, parsed, raw);
+      const next = createTrackLyrics(effectiveTrackId, source, parsed, raw);
       setLyrics(next);
-      setLoadedLyricsTrackId(selectedTrackId);
+      setLoadedLyricsTrackId(effectiveTrackId);
       setEditorValue(raw);
+      setEditingTrackId(effectiveTrackId);
       setEditorOpen(true);
       setMessage(parsed.invalidTimestamps ? parsed.invalidTimestamps + ' invalid timestamp(s) were kept as untimed lines.' : parsed.synced ? 'Timestamped lyrics imported. Save to attach them to this track.' : 'Plain-text lyrics imported. These lines are not time-synchronised.');
     } catch (error) { setMessage(readableError(error)); }
   };
 
   const saveLyrics = async () => {
-    if (!selectedTrackId) { setMessage('Select a track before saving lyrics.'); return; }
+    if (!effectiveTrackId || editingTrackId !== effectiveTrackId) { setMessage('Select a track and open its lyrics editor before saving.'); return; }
     const source = lyrics?.source ?? 'text';
     const parsed = source === 'lrc' ? parseLyricsFile(editorValue, 'edit.lrc') : parsePlainLyrics(editorValue);
-    const next = createTrackLyrics(selectedTrackId, source, parsed, editorValue);
+    const next = createTrackLyrics(effectiveTrackId, source, parsed, editorValue);
     try {
       await saveTrackLyrics(next);
       setLyrics(next);
-      setLoadedLyricsTrackId(selectedTrackId);
+      setLoadedLyricsTrackId(effectiveTrackId);
       setEditorOpen(false);
       setMessage(parsed.synced ? 'Synchronized lyrics saved on this device.' : 'Untimed lyrics saved on this device.');
     } catch (error) { setMessage(readableError(error)); }
   };
 
   const removeLyrics = async () => {
-    if (!selectedTrackId) return;
+    if (!effectiveTrackId) return;
     try {
-      await deleteTrackLyrics(selectedTrackId);
+      await deleteTrackLyrics(effectiveTrackId);
       setLyrics(null);
       setEditorValue('');
       setMessage('Lyrics association removed from this track.');
@@ -353,7 +353,7 @@ export function LyricsExperience() {
     '--lyrics-highlight-color': settings.highlightColor,
     '--lyrics-transition': settings.animationSpeed + 's',
     '--lyrics-transition-intensity': settings.transitionIntensity,
-    '--lyrics-artwork-image': artworkBackground ? 'url("' + artworkBackground + '")' : 'none',
+    '--lyrics-artwork-image': artworkBackground?.trackId === effectiveTrackId ? 'url("' + artworkBackground.url + '")' : 'none',
     '--lyrics-font-family': settings.fontFamily === 'display' ? 'var(--font-display)' : settings.fontFamily === 'serif' ? 'Georgia, serif' : settings.fontFamily === 'mono' ? 'var(--font-mono)' : 'var(--font-ui)',
   } as CSSProperties;
 
@@ -369,7 +369,7 @@ export function LyricsExperience() {
       </header>
 
       <div className="lyrics-track-picker">
-        <label className="experience-field"><span>Lyrics attached to</span><select value={selectedTrackId ?? ''} onChange={(event) => changeTrack(event.target.value)}>
+        <label className="experience-field"><span>Lyrics attached to</span><select value={effectiveTrackId ?? ''} onChange={(event) => changeTrack(event.target.value)}>
           <option value="" disabled>Select a library track</option>
           {tracks.map((track) => <option key={track.id} value={track.id}>{track.title} · {track.artist || 'Unknown Artist'}</option>)}
         </select></label>
@@ -381,7 +381,7 @@ export function LyricsExperience() {
           <span className="eyebrow">{lyrics?.synced ? 'TIMED LYRICS' : lyrics ? 'UNTIMED LYRICS' : 'LOCAL LYRIC SPACE'}</span>
           {lyrics ? <small>{lyrics.source === 'embedded' ? 'Embedded tags' : lyrics.source === 'lrc' ? 'Imported LRC' : 'Plain text'}{lyrics.synced ? ' · playback aligned' : ' · no line timing'}</small> : null}
         </div>
-        {!selectedTrackId ? (
+        {!effectiveTrackId ? (
           <div className="lyrics-empty"><Sparkles size={25} /><strong>Choose a track</strong><span>Lyrics stay attached to the library track you select.</span></div>
         ) : !lyricsReady ? (
           <div className="lyrics-empty"><span>Loading this track’s lyrics…</span></div>
@@ -453,13 +453,13 @@ export function LyricsExperience() {
       </section>
 
       <section className="experience-controls lyrics-library-tools" aria-label="Local lyrics library">
-        <div className="experience-controls__heading"><div><p className="eyebrow">DEVICE ONLY</p><h2>Lyrics for this track</h2></div><button type="button" className="experience-action" onClick={() => setEditorOpen((open) => !open)} disabled={!selectedTrackId}>{editorOpen ? 'Close editor' : 'Edit / add lyrics'}</button></div>
+        <div className="experience-controls__heading"><div><p className="eyebrow">DEVICE ONLY</p><h2>Lyrics for this track</h2></div><button type="button" className="experience-action" onClick={toggleLyricsEditor} disabled={!effectiveTrackId || !lyricsReady}>{editorOpen && editingTrackId === effectiveTrackId ? 'Close editor' : 'Edit / add lyrics'}</button></div>
         <input ref={fileInputRef} className="experience-hidden-input" type="file" accept=".lrc,.txt,text/plain" onChange={(event) => void readLyricsFile(event)} />
         <div className="lyrics-source-actions">
-          <button type="button" className="experience-action" disabled={!selectedTrackId} onClick={() => fileInputRef.current?.click()}>Import .lrc / .txt</button>
+          <button type="button" className="experience-action" disabled={!effectiveTrackId} onClick={() => fileInputRef.current?.click()}>Import .lrc / .txt</button>
           <span>{lyrics ? (lyrics.synced ? 'Timed lines follow seek position' : 'Untimed text · no exact line sync') : 'No local lyrics attached'}</span>
         </div>
-        {editorOpen ? (
+        {editorOpen && editingTrackId === effectiveTrackId ? (
           <div className="lyrics-editor">
             <label className="experience-field"><span>Lyrics text or LRC timestamps</span><textarea rows={8} value={editorValue} onChange={(event) => setEditorValue(event.target.value)} placeholder={'Paste plain lyrics, or LRC lines such as\n[00:12.40]First line\n[00:18.20]Next line'} /></label>
             <div className="lyrics-editor__actions"><button type="button" className="experience-action" onClick={() => void saveLyrics()}>Save lyrics to this track</button>{lyrics ? <button type="button" className="experience-quiet-action" onClick={() => void removeLyrics()}>Remove association</button> : null}</div>
