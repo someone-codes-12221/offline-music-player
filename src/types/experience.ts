@@ -76,6 +76,7 @@ export interface TrackLyricsRecord {
   source: 'embedded' | 'lrc' | 'text';
   synced: boolean;
   lines: LyricsLine[];
+  rawText: string;
   metadata: {
     title?: string;
     artist?: string;
