@@ -12,8 +12,60 @@ import type { RepeatMode, ShuffleMode } from '../../types/music';
 
 type PlayerView = 'album' | 'playing';
 
+const artworkAccentCache = new Map<string, string>();
+const DEFAULT_ARTWORK_ACCENT = 'var(--color-accent-strong)';
+
+function pickArtworkAccent(data: Uint8ClampedArray): string {
+  const buckets = new Map<number, { r: number; g: number; b: number; weight: number }>();
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = (data[i + 3] ?? 0) / 255;
+    if (alpha < 0.7) continue;
+    const red = data[i] ?? 0;
+    const green = data[i + 1] ?? 0;
+    const blue = data[i + 2] ?? 0;
+    const max = Math.max(red, green, blue);
+    const min = Math.min(red, green, blue);
+    const saturation = max === 0 ? 0 : (max - min) / max;
+    const luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
+    const weight = Math.max(0.08, saturation) * Math.max(0.12, 1 - Math.abs(luminance - 0.52) * 1.45);
+    const key = ((red >> 5) << 6) | ((green >> 5) << 3) | (blue >> 5);
+    const bucket = buckets.get(key) ?? { r: 0, g: 0, b: 0, weight: 0 };
+    bucket.r += red * weight;
+    bucket.g += green * weight;
+    bucket.b += blue * weight;
+    bucket.weight += weight;
+    buckets.set(key, bucket);
+  }
+  const chosen = [...buckets.values()].sort((a, b) => b.weight - a.weight)[0];
+  if (!chosen || chosen.weight === 0) return DEFAULT_ARTWORK_ACCENT;
+  let red = chosen.r / chosen.weight;
+  let green = chosen.g / chosen.weight;
+  let blue = chosen.b / chosen.weight;
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  if (max - min < 18) {
+    red = red * 0.72 + 126 * 0.28;
+    green = green * 0.72 + 143 * 0.28;
+    blue = blue * 0.72 + 129 * 0.28;
+  }
+  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  if (luminance < 78) {
+    const mix = (88 - luminance) / (255 - luminance);
+    red += (255 - red) * mix;
+    green += (255 - green) * mix;
+    blue += (255 - blue) * mix;
+  } else if (luminance > 174) {
+    const mix = (luminance - 164) / luminance;
+    red *= 1 - mix;
+    green *= 1 - mix;
+    blue *= 1 - mix;
+  }
+  return '#' + [red, green, blue].map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('');
+}
+
 function formatTime(valueMs: number): string {
-  const seconds = Math.max(0, Math.floor((Number.isFinite(valueMs) ? valueMs : 0) / 1000));
+  if (!Number.isFinite(valueMs) || valueMs <= 0) return '--:--';
+  const seconds = Math.max(0, Math.floor(valueMs / 1000));
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
@@ -47,9 +99,7 @@ export function NowPlayingScreen() {
   const [artworkPalettes, setArtworkPalettes] = useState<Record<string, string>>({});
   const [favouriteOverrides, setFavouriteOverrides] = useState<Record<string, boolean>>({});
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([]);
-  const palette = currentTrack
-    ? artworkPalettes[currentTrack.id] ?? 'rgba(126, 143, 129, 0.20)'
-    : 'rgba(126, 143, 129, 0.20)';
+  const palette = currentTrack?.artworkId ? artworkPalettes[currentTrack.artworkId] ?? DEFAULT_ARTWORK_ACCENT : DEFAULT_ARTWORK_ACCENT;
   const favourite = currentTrack
     ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite)
     : false;
@@ -59,7 +109,7 @@ export function NowPlayingScreen() {
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | undefined;
-    if (!activeTrackId || !activeArtworkId) return () => { cancelled = true; };
+    if (!activeArtworkId || artworkAccentCache.has(activeArtworkId)) return;
     void getArtwork(activeArtworkId).then((record) => {
       if (!record || cancelled) return;
       objectUrl = URL.createObjectURL(record.blob);
@@ -68,43 +118,33 @@ export function NowPlayingScreen() {
         if (cancelled) return;
         try {
           const canvas = document.createElement('canvas');
-          canvas.width = 12;
-          canvas.height = 12;
+          canvas.width = 24;
+          canvas.height = 24;
           const context = canvas.getContext('2d', { willReadFrequently: true });
           if (!context) return;
-          context.drawImage(image, 0, 0, 12, 12);
-          const pixels = context.getImageData(0, 0, 12, 12).data;
-          let red = 0;
-          let green = 0;
-          let blue = 0;
-          let count = 0;
-          for (let index = 0; index < pixels.length; index += 4) {
-            red += pixels[index] ?? 0;
-            green += pixels[index + 1] ?? 0;
-            blue += pixels[index + 2] ?? 0;
-            count += 1;
-          }
-          const r = Math.round(red / count);
-          const g = Math.round(green / count);
-          const b = Math.round(blue / count);
-          setArtworkPalettes((previous) => ({
-            ...previous,
-            [activeTrackId]: 'rgba(' + r + ', ' + g + ', ' + b + ', 0.25)',
-          }));
+          context.drawImage(image, 0, 0, 24, 24);
+          const accent = pickArtworkAccent(context.getImageData(0, 0, 24, 24).data);
+          artworkAccentCache.set(activeArtworkId, accent);
+          setArtworkPalettes((previous) => ({ ...previous, [activeArtworkId]: accent }));
         } catch {
-          setArtworkPalettes((previous) => ({
-            ...previous,
-            [activeTrackId]: 'rgba(126, 143, 129, 0.20)',
-          }));
+          artworkAccentCache.set(activeArtworkId, DEFAULT_ARTWORK_ACCENT);
+          setArtworkPalettes((previous) => ({ ...previous, [activeArtworkId]: DEFAULT_ARTWORK_ACCENT }));
         }
       };
+      image.onerror = () => {
+        if (cancelled) return;
+        artworkAccentCache.set(activeArtworkId, DEFAULT_ARTWORK_ACCENT);
+        setArtworkPalettes((previous) => ({ ...previous, [activeArtworkId]: DEFAULT_ARTWORK_ACCENT }));
+      };
       image.src = objectUrl;
-    }).catch(() => undefined);
+    }).catch(() => {
+      if (!cancelled) setArtworkPalettes((previous) => ({ ...previous, [activeArtworkId]: DEFAULT_ARTWORK_ACCENT }));
+    });
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [activeTrackId, activeArtworkId]);
+  }, [activeArtworkId]);
 
   useEffect(() => {
     if (!nowPlayingOpen) return;
@@ -139,13 +179,24 @@ export function NowPlayingScreen() {
     return orderAlbumTracks(available);
   }, [currentTrack, libraryTracks, queueTracks]);
 
-  const progress = state.durationMs > 0
-    ? Math.min(100, Math.max(0, (state.positionMs / state.durationMs) * 100))
+  const timelineMatchesTrack = state.currentTrackId === currentTrack?.id && state.status !== 'loading';
+  const playbackDurationMs = timelineMatchesTrack && Number.isFinite(state.durationMs) ? Math.max(0, state.durationMs) : 0;
+  const playbackPositionMs = timelineMatchesTrack && Number.isFinite(state.positionMs)
+    ? Math.min(playbackDurationMs || Number.MAX_SAFE_INTEGER, Math.max(0, state.positionMs))
+    : 0;
+  const progress = playbackDurationMs > 0
+    ? Math.min(100, Math.max(0, (playbackPositionMs / playbackDurationMs) * 100))
     : 0;
 
   if (!nowPlayingOpen || !currentTrack) return null;
 
-  const style = { '--player-artwork-glow': palette } as CSSProperties;
+  const style = {
+    '--player-artwork-accent': palette,
+    '--player-artwork-glow': palette === DEFAULT_ARTWORK_ACCENT
+      ? 'color-mix(in srgb, var(--color-accent-strong) 20%, transparent)'
+      : 'color-mix(in srgb, ' + palette + ' 22%, transparent)',
+    '--player-progress': progress + '%',
+  } as CSSProperties;
   const albumName = currentTrack.album || 'Unknown Album';
   const albumArtist = currentTrack.albumArtist || currentTrack.artist || 'Unknown Artist';
 
@@ -329,8 +380,8 @@ export function NowPlayingScreen() {
                   className="np-playing-artwork"
                 />
                 <div className="np-playing-artwork__shade" aria-hidden="true" />
-                <svg className="np-playing-progress" viewBox="0 0 360 270" preserveAspectRatio="none" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
-                  <path className="np-playing-progress__track" d="M 18 22 V 150 Q 180 246 342 150 V 22" />
+                <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="none" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                  <path className="np-playing-progress__track" d="M 20 245 C 48 344 312 344 340 245" />
                   <path
                     className="np-playing-progress__value"
                     d="M 18 22 V 150 Q 180 246 342 150 V 22"
@@ -340,9 +391,9 @@ export function NowPlayingScreen() {
                   />
                 </svg>
                 <div className="np-playing-artwork__time" aria-label={formatTime(state.positionMs) + ' elapsed'}>
-                  <span>{formatTime(state.positionMs)}</span>
+                  <span>{formatTime(playbackPositionMs)}</span>
                   <i />
-                  <span>{formatTime(state.durationMs)}</span>
+                  <span>{formatTime(playbackDurationMs)}</span>
                 </div>
                 {state.isBuffering || state.status === 'loading'
                   ? <span className="now-playing-buffering">LOADING</span>
@@ -369,12 +420,13 @@ export function NowPlayingScreen() {
                 <input
                   type="range"
                   min="0"
-                  max={Math.max(state.durationMs, 1)}
+                  max={Math.max(playbackDurationMs, 1)}
                   step="250"
-                  value={Math.min(state.positionMs, state.durationMs)}
+                  value={playbackPositionMs}
+                  style={{ '--player-progress': progress + '%' } as CSSProperties}
                   aria-label="Track position"
-                  aria-valuetext={formatTime(state.positionMs) + ' of ' + formatTime(state.durationMs)}
-                  disabled={state.durationMs <= 0 || state.status === 'loading'}
+                  aria-valuetext={formatTime(playbackPositionMs) + ' of ' + formatTime(playbackDurationMs)}
+                  disabled={playbackDurationMs <= 0 || state.status === 'loading'}
                   onChange={(event) => void service.seek(Number(event.target.value))}
                 />
                 <div><span>{formatTime(state.positionMs)}</span><span>{formatTime(state.durationMs)}</span></div>
