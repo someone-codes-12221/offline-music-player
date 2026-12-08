@@ -4,10 +4,16 @@ import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
 import { usePlayback } from './PlaybackContext';
 import { NowPlayingScreen } from './NowPlayingScreen';
+import { DEFAULT_ARTWORK_ACCENT, getArtworkAccent } from './artworkAccent';
 
 vi.mock('./PlaybackContext', () => ({ usePlayback: vi.fn() }));
+vi.mock('./artworkAccent', () => ({
+  DEFAULT_ARTWORK_ACCENT: { hue: 25, saturation: 63 },
+  getArtworkAccent: vi.fn(),
+}));
 
 const mockedUsePlayback = vi.mocked(usePlayback);
+const mockedGetArtworkAccent = vi.mocked(getArtworkAccent);
 const track = {
   id: 'now-track',
   uri: 'local-library://now-track',
@@ -87,6 +93,7 @@ const options = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockedGetArtworkAccent.mockResolvedValue(DEFAULT_ARTWORK_ACCENT);
   mockedUsePlayback.mockReturnValue({
     service: service as unknown as ReturnType<typeof usePlayback>['service'],
     state,
@@ -215,41 +222,78 @@ describe('NowPlayingScreen', () => {
   });
 
 
-  it('renders a neutral empty timeline and disables seeking when duration is unavailable', () => {
+  it('uses the current artwork accent for both progress indicators without owning playback time', async () => {
+    mockedGetArtworkAccent.mockResolvedValueOnce({ hue: 188, saturation: 54 });
+    const artworkTrack = { ...track, artworkId: 'teal-cover' } as LibraryTrack;
     mockedUsePlayback.mockReturnValue({
       service: service as unknown as ReturnType<typeof usePlayback>['service'],
-      state: { ...state, status: 'loading', positionMs: 88_000, durationMs: 0 },
-      currentTrack: track,
-      queueTracks: [track],
+      state: { ...state, positionMs: 30_000 },
+      currentTrack: artworkTrack,
+      queueTracks: [artworkTrack],
       options,
       nowPlayingOpen: true,
       openNowPlaying: vi.fn(),
       closeNowPlaying,
       playContext: vi.fn(),
     });
+
     render(<NowPlayingScreen />);
+
+    const dialog = screen.getByRole('dialog', { name: 'Now playing' });
+    await waitFor(() => {
+      expect(dialog.style.getPropertyValue('--player-artwork-accent-hue')).toBe('188');
+    });
+
+    expect(dialog.style.getPropertyValue('--player-artwork-accent-saturation')).toBe('54%');
+    expect(dialog.style.getPropertyValue('--timeline-progress')).toBe(((30_000 / 180_000) * 100) + '%');
+    expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('30000');
+    expect(mockedGetArtworkAccent).toHaveBeenCalledWith('teal-cover');
+  });
+
+  it('shows zero progress and disables seeking while the new track has no loaded duration', () => {
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, status: 'loading', positionMs: 42_000, durationMs: 0, isBuffering: true },
+      currentTrack: secondTrack,
+      queueTracks: [secondTrack],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+
+    render(<NowPlayingScreen />);
+
     const slider = screen.getByRole('slider', { name: 'Track position' });
     expect(slider).toBeDisabled();
     expect(slider).toHaveValue('0');
-    expect(screen.getAllByText('--:--').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })).toHaveAttribute('aria-valuenow', '0');
+    expect(slider).toHaveAttribute('aria-valuetext', '--:-- of --:--');
+    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
+      .toHaveAttribute('aria-valuenow', '0');
+    expect(screen.getByRole('dialog', { name: 'Now playing' }).style
+      .getPropertyValue('--timeline-progress')).toBe('0%');
   });
 
-  it('clears the visible timeline when playback state belongs to a different track', () => {
+  it('clears progress when the playback state belongs to a different track', () => {
     mockedUsePlayback.mockReturnValue({
       service: service as unknown as ReturnType<typeof usePlayback>['service'],
-      state: { ...state, currentTrackId: 'previous-track', positionMs: 91_000, durationMs: 200_000 },
-      currentTrack: track,
-      queueTracks: [track],
+      state: { ...state, currentTrackId: track.id, positionMs: 91_000, durationMs: 200_000 },
+      currentTrack: secondTrack,
+      queueTracks: [secondTrack],
       options,
       nowPlayingOpen: true,
       openNowPlaying: vi.fn(),
       closeNowPlaying,
       playContext: vi.fn(),
     });
+
     render(<NowPlayingScreen />);
+
+    expect(screen.getByRole('slider', { name: 'Track position' })).toBeDisabled();
     expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('0');
-    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })).toHaveAttribute('aria-valuenow', '0');
+    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
+      .toHaveAttribute('aria-valuenow', '0');
   });
 
   it('does not render when the screen is closed or no track is current', () => {
