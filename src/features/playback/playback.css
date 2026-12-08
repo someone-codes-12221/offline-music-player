@@ -1204,3 +1204,41 @@
   border-radius: 0;
 }
 
+
+
+/* The dock and player controls must remain inside the app frame on narrow screens. */
+.mini-player-dock {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mini-player__open {
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+.mini-player__metadata {
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+.now-playing-screen,
+.now-playing-content,
+.now-playing-track,
+.now-playing-track__copy,
+.now-playing-controls,
+.now-playing-utility-actions,
+.playback-secondary-panel,
+.playback-queue-panel {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.now-playing-utility-actions {
+  flex-wrap: wrap;
+}
+
+.now-playing-timeline input,
+.playback-volume input {
+  min-width: 0;
+}
