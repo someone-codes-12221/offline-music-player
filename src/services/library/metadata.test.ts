@@ -47,6 +47,7 @@ describe('audio metadata extraction', () => {
           discNumber: 1,
           genres: ['Ambient'],
           year: 2024,
+          lyrics: [{ text: '[00:01.00]A lyric line' }],
           picture: [{ type: 'Cover (front)', format: 'image/png', data: new Uint8Array([1, 2, 3]) }],
         },
         format: { duration: 12.5, bitrate: 256000, sampleRate: 48000 },
@@ -64,6 +65,7 @@ describe('audio metadata extraction', () => {
     expect(metadata.durationMs).toBe(12500);
     expect(metadata.bitrate).toBe(256000);
     expect(metadata.sampleRate).toBe(48000);
+    expect(metadata.embeddedLyrics).toBe('[00:01.00]A lyric line');
     expect(metadata.artwork?.type).toBe('image/png');
     expect(metadata.artwork?.size).toBe(3);
     vi.doUnmock('music-metadata');
