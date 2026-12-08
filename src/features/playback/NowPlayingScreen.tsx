@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowDown, AudioLines, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
   Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
@@ -42,6 +42,7 @@ export function NowPlayingScreen() {
   const {
     service, state, currentTrack, queueTracks, options, nowPlayingOpen, closeNowPlaying,
   } = usePlayback();
+  const artworkClipId = 'now-playing-artwork-clip-' + useId().replace(/:/g, '');
   const [view, setView] = useState<PlayerView>('playing');
   const [showQueue, setShowQueue] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -126,6 +127,7 @@ export function NowPlayingScreen() {
   const style = {
     '--player-artwork-accent-hue': palette.hue,
     '--player-artwork-accent-saturation': palette.saturation + '%',
+    '--player-artwork-clip-path': 'url(#' + artworkClipId + ')',
     '--player-artwork-glow': 'hsl(' + palette.hue + ' ' + palette.saturation + '% 48% / 0.16)',
     '--timeline-progress': progress + '%',
   } as CSSProperties;
@@ -313,6 +315,11 @@ export function NowPlayingScreen() {
                 />
                 <div className="np-playing-artwork__shade" aria-hidden="true" />
                 <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                  <defs>
+                    <clipPath id={artworkClipId} clipPathUnits="objectBoundingBox">
+                      <path d="M 0.05556 0.05556 H 0.94444 V 0.69444 C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444 C 0.23889 0.94444 0.05556 0.82778 0.05556 0.69444 Z" />
+                    </clipPath>
+                  </defs>
                   <path className="np-playing-progress__track" d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20" />
                   <path
                     className="np-playing-progress__value"
