@@ -784,7 +784,7 @@ export class WebPlaybackService implements PlaybackService {
       return;
     }
     if (this.state.repeatMode === 'one' && this.state.currentTrackId) {
-      this.persistHistory(true);
+      this.persistHistory(true, true);
       this.audio.currentTime = 0;
       void this.audio.play().catch((error) => this.update({ status: 'error', error: audioErrorMessage(error) }));
       return;

@@ -134,8 +134,10 @@ describe('WebPlaybackService', () => {
     await service.playContext([firstTrack], firstTrack.id);
 
     await waitFor(async () => expect(await getListeningHistory()).toHaveLength(1));
-    audio.currentTime = 12;
-    audio.dispatchEvent(new Event('timeupdate'));
+    for (const currentTime of [2, 4, 6, 8, 10, 12]) {
+      audio.currentTime = currentTime;
+      audio.dispatchEvent(new Event('timeupdate'));
+    }
     await service.pause();
 
     await waitFor(async () => {
@@ -160,8 +162,10 @@ describe('WebPlaybackService', () => {
     await service.playContext([firstTrack, secondTrack], firstTrack.id);
 
     await waitFor(async () => expect(await getListeningHistory()).toHaveLength(1));
-    audio.currentTime = 4;
-    audio.dispatchEvent(new Event('timeupdate'));
+    for (const currentTime of [1, 2, 3, 4]) {
+      audio.currentTime = currentTime;
+      audio.dispatchEvent(new Event('timeupdate'));
+    }
     await service.skipToNext();
 
     await waitFor(async () => expect(await getListeningHistory()).toHaveLength(2));
