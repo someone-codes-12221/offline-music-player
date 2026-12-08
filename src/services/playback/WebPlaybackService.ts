@@ -303,7 +303,7 @@ export class WebPlaybackService implements PlaybackService {
     this.audio.pause();
     this.update({ status: 'paused', isBuffering: false });
     this.persist();
-    await this.saveResumePosition();
+    await Promise.all([this.persistResumePosition(), this.persistHistory(false)]);
   }
 
   async seek(positionMs: number): Promise<void> {
@@ -471,8 +471,8 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   async destroy(): Promise<void> {
-    this.persistResumePosition();
-    this.persistHistory(false, true);
+    await this.persistResumePosition();
+    await this.persistHistory(false, true);
     this.cancelSleepTimer();
     this.audio.pause();
     this.audio.removeEventListener('timeupdate', this.onTimeUpdate);
@@ -527,18 +527,10 @@ export class WebPlaybackService implements PlaybackService {
     }).catch(() => undefined);
   }
 
-  private persistHistory(completed = false, resetSession = false): void {
+  private async persistHistory(completed = false, resetSession = false): Promise<void> {
     const historyId = this.historyId;
     const pendingStart = this.historyStartPromise;
     const listenedMs = this.historyListenedMs;
-
-    if (historyId) {
-      void updateListeningHistory(historyId, listenedMs, completed).catch(() => undefined);
-    } else if (pendingStart) {
-      void pendingStart
-        .then((id) => updateListeningHistory(id, listenedMs, completed))
-        .catch(() => undefined);
-    }
 
     if (resetSession) {
       this.historyId = undefined;
@@ -548,12 +540,21 @@ export class WebPlaybackService implements PlaybackService {
       this.lastHistoryPosition = 0;
       this.lastHistoryWrite = 0;
     }
+
+    if (historyId) {
+      await updateListeningHistory(historyId, listenedMs, completed).catch(() => undefined);
+    } else if (pendingStart) {
+      await pendingStart
+        .then((id) => updateListeningHistory(id, listenedMs, completed))
+        .catch(() => undefined);
+    }
   }
 
   private async activateTrack(trackId: string, userInitiated: boolean, autoplay: boolean): Promise<void> {
     const generation = ++this.loadGeneration;
-    this.persistResumePosition();
-    this.persistHistory(false, true);
+    await this.persistResumePosition();
+    await this.persistHistory(false, true);
+    if (generation !== this.loadGeneration) return;
     this.lastResumeWrite = 0;
     this.audio.pause();
     const track = this.tracks.get(trackId) ?? await getTrackRecord(trackId);
@@ -718,16 +719,12 @@ export class WebPlaybackService implements PlaybackService {
     }
   };
 
-  private persistResumePosition(): void {
+  private persistResumePosition(): Promise<void> {
     const id = this.state.currentTrackId;
-    if (!id || !this.options.resumePositionEnabled) return;
+    if (!id || !this.options.resumePositionEnabled) return Promise.resolve();
     const position = this.audio.currentTime * 1000;
-    if (!Number.isFinite(position) || position < 0) return;
-    void saveTrackResumePosition(id, position).catch(() => undefined);
-  }
-
-  private async saveResumePosition(): Promise<void> {
-    this.persistResumePosition();
+    if (!Number.isFinite(position) || position < 0) return Promise.resolve();
+    return saveTrackResumePosition(id, position).catch(() => undefined);
   }
 
   private onLoadedMetadata = (): void => {
@@ -768,8 +765,8 @@ export class WebPlaybackService implements PlaybackService {
   private onPause = (): void => {
     if (this.audio.ended) return;
     if (this.state.status === 'loading') return;
-    this.persistResumePosition();
-    this.persistHistory(false);
+    void this.persistResumePosition();
+    void this.persistHistory(false);
     this.update({ status: this.state.currentTrackId ? 'paused' : 'idle', isBuffering: false });
   };
 
@@ -777,25 +774,35 @@ export class WebPlaybackService implements PlaybackService {
   private onCanPlay = (): void => this.update({ isBuffering: false });
 
   private onEnded = (): void => {
+    const endedTrackId = this.state.currentTrackId;
+    const generation = this.loadGeneration;
     if (this.sleepStopAfterTrack) {
-      this.persistHistory(true, true);
       this.sleepStopAfterTrack = false;
-      void this.stopForSleepTimer();
+      void this.persistHistory(true, true).then(() => {
+        if (this.state.currentTrackId === endedTrackId && this.loadGeneration === generation) {
+          return this.stopForSleepTimer();
+        }
+      });
       return;
     }
-    if (this.state.repeatMode === 'one' && this.state.currentTrackId) {
-      this.persistHistory(true, true);
-      this.audio.currentTime = 0;
-      void this.audio.play().catch((error) => this.update({ status: 'error', error: audioErrorMessage(error) }));
+    if (this.state.repeatMode === 'one' && endedTrackId) {
+      void this.persistHistory(true, true).then(() => {
+        if (this.state.currentTrackId !== endedTrackId || this.loadGeneration !== generation) return;
+        this.audio.currentTime = 0;
+        return this.audio.play().catch((error) => this.update({ status: 'error', error: audioErrorMessage(error) }));
+      });
       return;
     }
-    this.persistHistory(true, true);
-    void this.advance(false);
+    void this.persistHistory(true, true).then(() => {
+      if (this.state.currentTrackId === endedTrackId && this.loadGeneration === generation) {
+        return this.advance(false);
+      }
+    });
   };
 
   private onError = (): void => {
-    this.persistResumePosition();
-    this.persistHistory(false);
+    void this.persistResumePosition();
+    void this.persistHistory(false);
     const mediaError = this.audio.error;
     if (mediaError?.code === 1) return;
     const message = mediaError?.code === 4
