@@ -15,6 +15,8 @@ import {
 import { getAudioFormat, isSupportedAudioFile } from './audioFormats';
 import { extractAudioMetadata } from './metadata';
 import { requestReadPermission } from '../../platform/web/BrowserFileAccess';
+import { createTrackLyrics, parsePlainLyrics } from '../experience/lyrics';
+import { getTrackLyrics, saveTrackLyrics } from '../experience/experienceStore';
 
 export type ScanProgress = (stats: ScanStats) => void;
 
@@ -150,6 +152,9 @@ async function storeEntry(
     modifiedAt: entry.file.lastModified ? new Date(entry.file.lastModified).toISOString() : undefined,
   };
   await saveTrackAndSource(track, fileSource(id, entry, folderId, persistBlob, sourceKey));
+  if (metadata.embeddedLyrics?.trim() && !(await getTrackLyrics(id))) {
+    await saveTrackLyrics(createTrackLyrics(id, 'embedded', parsePlainLyrics(metadata.embeddedLyrics)));
+  }
   return existing ? 'updated' : 'imported';
 }
 
