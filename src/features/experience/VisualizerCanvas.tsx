@@ -360,7 +360,7 @@ export function VisualizerCanvas({
     const frequency = analyser ? new Uint8Array(analyser.frequencyBinCount) : new Uint8Array(0);
     const waveform = analyser ? new Uint8Array(analyser.fftSize) : new Uint8Array(0);
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const sampledColors = artworkColors?.artworkId === artworkId ? artworkColors.colors : null;
+    const sampledColors = artworkColors && artworkColors.artworkId === artworkId ? artworkColors.colors : null;
     const colors = paletteFor(settings, sampledColors);
 
     const resize = () => {
