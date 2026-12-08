@@ -90,7 +90,7 @@ export class WebPlaybackService implements PlaybackService {
   private mediaMetadataReady = false;
   private sourceOrder: string[] = [];
   private loadGeneration = 0;
-  private playbackAttempt?: { generation: number; promise: Promise<void> };
+  private playbackRequestId = 0;
   private readonly resumePositions = new Map<string, number>();
   private historyId?: string;
   private historyTrackId?: string;
@@ -303,10 +303,11 @@ export class WebPlaybackService implements PlaybackService {
       await this.activateTrack(id, true, true);
       return;
     }
-    await this.attemptPlayback(this.loadGeneration);
+    await this.startPlayback(this.loadGeneration);
   }
 
   async pause(): Promise<void> {
+    this.playbackRequestId += 1;
     this.audio.pause();
     this.update({ status: 'paused', isBuffering: false });
     this.persist();
@@ -481,6 +482,7 @@ export class WebPlaybackService implements PlaybackService {
     await this.persistResumePosition();
     await this.persistHistory(false, true);
     this.cancelSleepTimer();
+    this.playbackRequestId += 1;
     this.audio.pause();
     this.audio.removeEventListener('timeupdate', this.onTimeUpdate);
     this.audio.removeEventListener('loadedmetadata', this.onLoadedMetadata);
@@ -565,7 +567,7 @@ export class WebPlaybackService implements PlaybackService {
       ? Math.max(0, this.audio.currentTime * 1000)
       : 0;
     const generation = ++this.loadGeneration;
-    this.playbackAttempt = undefined;
+    this.playbackRequestId += 1;
 
     // Publish the new track identity and clear the old timeline synchronously,
     // before any persistence or source-resolution work.
@@ -639,7 +641,7 @@ export class WebPlaybackService implements PlaybackService {
       // remains pending until it can actually start or rejects with a reason.
       this.persist();
       if (autoplay) {
-        await this.attemptPlayback(generation);
+        await this.startPlayback(generation);
       } else {
         this.update({ status: 'paused', isBuffering: !this.mediaMetadataReady });
       }
@@ -660,30 +662,14 @@ export class WebPlaybackService implements PlaybackService {
     }
   }
 
-  private attemptPlayback(generation: number): Promise<void> {
-    if (this.playbackAttempt?.generation === generation) {
-      return this.playbackAttempt.promise;
-    }
-
-    // startPlayback calls audio.play() synchronously before its first await.
-    const promise = this.startPlayback(generation);
-    this.playbackAttempt = { generation, promise };
-    void promise.then(
-      () => {
-        if (this.playbackAttempt?.promise === promise) this.playbackAttempt = undefined;
-      },
-      () => {
-        if (this.playbackAttempt?.promise === promise) this.playbackAttempt = undefined;
-      },
-    );
-    return promise;
-  }
-
   private async startPlayback(generation: number): Promise<void> {
+    const requestId = ++this.playbackRequestId;
     try {
+      // Call play() immediately after source assignment. The browser keeps
+      // this request pending until media can start or rejects it with a reason.
       const playPromise = this.audio.play();
       await playPromise;
-      if (!this.isCurrentTrackLoad(generation)) return;
+      if (requestId !== this.playbackRequestId || !this.isCurrentTrackLoad(generation)) return;
       if (!this.isActiveMediaSource(generation)) {
         this.update({
           status: 'error',
@@ -698,7 +684,7 @@ export class WebPlaybackService implements PlaybackService {
       }
       this.update({ status: 'playing', isBuffering: false, error: null });
     } catch (error) {
-      if (!this.isCurrentTrackLoad(generation)) return;
+      if (requestId !== this.playbackRequestId || !this.isCurrentTrackLoad(generation)) return;
       if (error instanceof DOMException && error.name === 'AbortError') {
         this.update({
           status: this.audio.paused ? 'paused' : 'loading',
@@ -780,6 +766,7 @@ export class WebPlaybackService implements PlaybackService {
       if (firstTrackId) await this.activateTrack(firstTrackId, userInitiated, true);
       return;
     }
+    this.playbackRequestId += 1;
     this.audio.pause();
     this.update({
       status: 'paused',
@@ -790,6 +777,7 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private async stopForSleepTimer(): Promise<void> {
+    this.playbackRequestId += 1;
     this.audio.pause();
     this.update({ status: 'paused', isBuffering: false });
     this.cancelSleepTimer();
@@ -808,6 +796,7 @@ export class WebPlaybackService implements PlaybackService {
       if (progress >= 1) {
         if (this.fadeTicker) clearInterval(this.fadeTicker);
         this.fadeTicker = undefined;
+        this.playbackRequestId += 1;
         this.audio.pause();
         this.audio.volume = this.state.volume;
         void this.stopForSleepTimer();
@@ -947,7 +936,7 @@ export class WebPlaybackService implements PlaybackService {
     if (this.state.repeatMode === 'one' && endedTrackId) {
       void this.persistHistory(true, true);
       this.audio.currentTime = 0;
-      void this.audio.play().catch((error) => this.update({ status: 'error', error: audioErrorMessage(error) }));
+      void this.startPlayback(generation);
       return;
     }
     void this.persistHistory(true, true).then(() => {
