@@ -8,13 +8,13 @@ The product should feel futuristic, immersive, experimental, and premium without
 
 ## Confirmed product principles
 
-- Local-first and privacy-focused: no login, account, cloud requirement, streaming service, or listening-data collection.
+- Local-first and privacy-focused: no login, account, cloud requirement, streaming service, remote analytics, or remote listening-data collection.
 - Android phones are the primary design target.
 - The interface must remain responsive on common Android portrait and landscape sizes.
 - Music and user preferences will ultimately remain under the user's control on their device.
 - No final app name or logo has been selected. The implementation uses a neutral temporary identity.
 - No fake music, fake playback, or misleading offline-playback claims.
-- Local music access and reliable Android background playback require later platform work.
+- Browser local playback is implemented in Phase 3. Reliable Android background playback and native device integration require later platform work.
 
 ## Visual direction
 
@@ -48,3 +48,22 @@ A future Customisation Studio should cover themes, colours, typography, layouts,
 ## Offline boundary
 
 The PWA service worker caches the application shell and required static assets after a successful first visit. It does not scan, cache, upload, or play the user's private music. Native file access, background audio, notifications, and reliable Android media integration are later capabilities.
+
+
+## Phase 3 — Browser playback
+
+The web app uses one shared browser audio engine for the entire application. A persistent mini-player and full Now Playing screen control that same engine; navigating between pages does not create another audio element or reset playback.
+
+- Queue, normal shuffle, locally history-weighted Smart Shuffle, repeat modes, playback speed, volume, sleep timer, resume positions and queue/settings persistence are local.
+- Listening history records actual playback starts and measured listening time in IndexedDB. It is never sent to a server.
+- When a track is played, the engine resolves only that track's existing IndexedDB source record. A saved file handle is read with browser permission checks; a Phase 2 fallback Blob is played directly from local browser storage.
+- Temporary object URLs are revoked when a track source is replaced or the engine is disposed. Starting playback does not re-import or duplicate the music library.
+- Media Session metadata and supported browser actions are registered where available. Support varies by browser and operating system.
+
+The web engine does not advertise crossfade or guaranteed gapless playback. A browser audio element and browser/codec scheduling cannot guarantee those transitions on every device. A future Android implementation may replace the web engine behind the same playback service boundary and provide native background playback, audio focus, notifications and stronger transition support.
+
+## Playback and device boundary
+
+The app does not upload music, use a streaming service, or copy handle-backed audio into application storage during playback. Phase 2 fallback imports remain Blob snapshots already stored locally by the library importer. Browser storage can be cleared or evicted, and file permission may expire. When a source is unavailable, the player reports the issue and asks for the appropriate file or folder to be selected again.
+
+Browser playback does not imply guaranteed lock-screen controls, notification controls, headset/Bluetooth integration, phone-call interruption handling or uninterrupted background playback on Android. Those remain native integration work.

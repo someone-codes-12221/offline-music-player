@@ -9,6 +9,12 @@ import type {
   StoredArtwork,
   StoredAudioSource,
 } from '../../types/library';
+import type {
+  PersistedPlaybackState,
+  PlaybackHistoryEntry,
+  PlaybackOptions,
+  TrackResumePosition,
+} from '../../types/music';
 
 interface LibraryDatabase extends DBSchema {
   tracks: {
@@ -26,10 +32,18 @@ interface LibraryDatabase extends DBSchema {
   files: { key: string; value: StoredAudioSource };
   artwork: { key: string; value: StoredArtwork };
   preferences: { key: string; value: LibraryPreferences };
+  playback: { key: string; value: PersistedPlaybackState };
+  history: {
+    key: string;
+    value: PlaybackHistoryEntry;
+    indexes: { 'by-track': string; 'by-started-at': string };
+  };
+  resume: { key: string; value: TrackResumePosition };
+  playbackOptions: { key: string; value: PlaybackOptions };
 }
 
 const DATABASE_NAME = 'local-audio-library';
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 
 const DEFAULT_PREFERENCES: LibraryPreferences = {
   id: 'library',
@@ -38,6 +52,14 @@ const DEFAULT_PREFERENCES: LibraryPreferences = {
   favouriteAlbumIds: [],
   favouriteArtistIds: [],
   recentSearches: [],
+};
+
+export const DEFAULT_PLAYBACK_OPTIONS: PlaybackOptions = {
+  id: 'playback-options',
+  resumePositionEnabled: true,
+  crossfadeEnabled: false,
+  crossfadeDurationSeconds: 4,
+  gaplessEnabled: false,
 };
 
 let databasePromise: Promise<IDBPDatabase<LibraryDatabase>> | undefined;
@@ -58,6 +80,14 @@ export function openLibraryDatabase(): Promise<IDBPDatabase<LibraryDatabase>> {
         if (!database.objectStoreNames.contains('files')) database.createObjectStore('files', { keyPath: 'id' });
         if (!database.objectStoreNames.contains('artwork')) database.createObjectStore('artwork', { keyPath: 'id' });
         if (!database.objectStoreNames.contains('preferences')) database.createObjectStore('preferences', { keyPath: 'id' });
+        if (!database.objectStoreNames.contains('playback')) database.createObjectStore('playback', { keyPath: 'id' });
+        if (!database.objectStoreNames.contains('history')) {
+          const history = database.createObjectStore('history', { keyPath: 'id' });
+          history.createIndex('by-track', 'trackId');
+          history.createIndex('by-started-at', 'startedAt');
+        }
+        if (!database.objectStoreNames.contains('resume')) database.createObjectStore('resume', { keyPath: 'trackId' });
+        if (!database.objectStoreNames.contains('playbackOptions')) database.createObjectStore('playbackOptions', { keyPath: 'id' });
       },
     }).catch((error: unknown) => {
       databasePromise = undefined;
@@ -332,4 +362,81 @@ export async function saveRecentSearch(query: string): Promise<void> {
 export async function loadAllForSearch(): Promise<{ tracks: LibraryTrack[]; albums: LibraryAlbum[]; artists: LibraryArtist[] }> {
   const snapshot = await loadLibrarySnapshot();
   return { tracks: snapshot.tracks, albums: snapshot.albums, artists: snapshot.artists };
+}
+
+export async function savePlaybackState(state: Omit<PersistedPlaybackState, 'id' | 'updatedAt'>): Promise<void> {
+  const database = await openLibraryDatabase();
+  await database.put('playback', { ...state, id: 'current', updatedAt: new Date().toISOString() });
+}
+
+export async function getPlaybackState(): Promise<PersistedPlaybackState | undefined> {
+  const database = await openLibraryDatabase();
+  return database.get('playback', 'current');
+}
+
+export async function getPlaybackOptions(): Promise<PlaybackOptions> {
+  const database = await openLibraryDatabase();
+  return (await database.get('playbackOptions', 'playback-options')) ?? { ...DEFAULT_PLAYBACK_OPTIONS };
+}
+
+export async function savePlaybackOptions(options: PlaybackOptions): Promise<void> {
+  const database = await openLibraryDatabase();
+  await database.put('playbackOptions', {
+    ...options,
+    id: 'playback-options',
+    crossfadeEnabled: false,
+    crossfadeDurationSeconds: Math.max(1, Math.min(12, options.crossfadeDurationSeconds)),
+  });
+}
+
+export async function saveTrackResumePosition(trackId: string, positionMs: number): Promise<void> {
+  const database = await openLibraryDatabase();
+  if (!Number.isFinite(positionMs) || positionMs < 0) return;
+  await database.put('resume', { trackId, positionMs, updatedAt: new Date().toISOString() });
+}
+
+export async function getTrackResumePosition(trackId: string): Promise<TrackResumePosition | undefined> {
+  const database = await openLibraryDatabase();
+  return database.get('resume', trackId);
+}
+
+export async function startListeningHistory(trackId: string): Promise<string> {
+  const database = await openLibraryDatabase();
+  const id = globalThis.crypto?.randomUUID?.() ?? 'play-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  const startedAt = new Date().toISOString();
+  const transaction = database.transaction(['tracks', 'history'], 'readwrite');
+  const trackStore = transaction.objectStore('tracks');
+  const historyStore = transaction.objectStore('history');
+  const track = await trackStore.get(trackId);
+  if (track) {
+    track.lastPlayedAt = startedAt;
+    track.playCount = (track.playCount ?? 0) + 1;
+    await trackStore.put(track);
+  }
+  await Promise.all([
+    historyStore.put({ id, trackId, startedAt, listenedMs: 0, completed: false }),
+    transaction.done,
+  ]);
+  return id;
+}
+
+export async function updateListeningHistory(id: string, listenedMs: number, completed: boolean): Promise<void> {
+  const database = await openLibraryDatabase();
+  const entry = await database.get('history', id);
+  if (!entry) return;
+  entry.listenedMs = Math.max(entry.listenedMs, listenedMs);
+  entry.completed = entry.completed || completed;
+  await database.put('history', entry);
+}
+
+export async function getListeningHistory(limit = 100): Promise<PlaybackHistoryEntry[]> {
+  const database = await openLibraryDatabase();
+  const entries = await database.getAll('history');
+  return entries.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, limit);
+}
+
+export async function getTrackPlaybackStats(): Promise<Map<string, { playCount: number; lastPlayedAt?: string }>> {
+  const database = await openLibraryDatabase();
+  const tracks = await database.getAll('tracks');
+  return new Map(tracks.map((track) => [track.id, { playCount: track.playCount ?? 0, lastPlayedAt: track.lastPlayedAt }]));
 }

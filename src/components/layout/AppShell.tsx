@@ -4,16 +4,20 @@ import { AudioLines, Disc3, Menu, Mic2, MoreHorizontal, Music2, Search, X } from
 import { NAVIGATION_ITEMS } from '../../app/navigation';
 import { BottomNavigation } from '../navigation/BottomNavigation';
 import { MiniPlayer } from '../../features/playback/MiniPlayer';
+import { NowPlayingScreen } from '../../features/playback/NowPlayingScreen';
+import { usePlayback } from '../../features/playback/PlaybackContext';
 import { Artwork } from '../common/Artwork';
 import type { LibrarySnapshot } from '../../types/library';
 import { loadLibrarySnapshot, saveRecentSearch } from '../../services/library/database';
 import { searchLibrary } from '../../services/library/search';
+import '../../features/playback/playback.css';
 
 export function AppShell() {
   const [panel, setPanel] = useState<'navigation' | 'search' | 'more' | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [library, setLibrary] = useState<LibrarySnapshot>();
   const [searchError, setSearchError] = useState('');
+  const playback = usePlayback();
 
   const togglePanel = (next: 'navigation' | 'search' | 'more') => {
     setPanel((current) => (current === next ? null : next));
@@ -126,10 +130,16 @@ export function AppShell() {
 
         <main className="app-content"><Outlet /></main>
         <footer className="app-footer">
-          <MiniPlayer track={null} />
+          <MiniPlayer
+            track={playback.currentTrack}
+            state={playback.state}
+            service={playback.service}
+            onOpen={playback.openNowPlaying}
+          />
           <BottomNavigation />
         </footer>
       </div>
+      <NowPlayingScreen />
     </div>
   );
 }

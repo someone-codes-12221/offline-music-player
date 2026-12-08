@@ -8,6 +8,8 @@ import {
   saveTrack,
 } from '../../services/library/database';
 import { LibraryPage } from './LibraryPage';
+import { PlaybackProvider } from '../playback/PlaybackContext';
+import { resetWebPlaybackServiceForTests } from '../../services/playback/WebPlaybackService';
 
 const track: LibraryTrack = {
   id: 'test-track',
@@ -25,6 +27,7 @@ const track: LibraryTrack = {
 };
 
 beforeEach(async () => {
+  await resetWebPlaybackServiceForTests();
   await resetDatabaseConnectionForTests();
   await deleteDB('local-audio-library');
   await openLibraryDatabase();
@@ -32,7 +35,7 @@ beforeEach(async () => {
 
 describe('LibraryPage', () => {
   it('shows the first-time local music setup without fabricated library content', async () => {
-    render(<MemoryRouter><LibraryPage /></MemoryRouter>);
+    render(<MemoryRouter><PlaybackProvider><LibraryPage /></PlaybackProvider></MemoryRouter>);
     expect(await screen.findByRole('heading', { name: /Bring your collection in/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /SELECT MUSIC FOLDER/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /IMPORT AUDIO FILES/i })).toBeInTheDocument();

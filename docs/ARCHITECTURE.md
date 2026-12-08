@@ -31,6 +31,7 @@
 │   ├── platform/            # Platform contracts; web/BrowserFileAccess isolates browser pickers and permissions
 │   ├── services/
 │   │   ├── library/         # IndexedDB, metadata, scan, search, file access
+│   │   ├── playback/        # Shared browser audio engine, queue algorithms and playback state
 │   │   └── playback/        # Platform-independent playback contract
 │   ├── styles/              # Tokens, global styles and motion primitives
 │   ├── test/
@@ -41,7 +42,7 @@
 
 ## Application flow
 
-main.tsx loads the CSS system, registers the generated service worker, and mounts React. App.tsx owns HashRouter and the route table. AppShell provides the shared frame, persistent navigation, a local-only search panel and the mini-player slot. LibraryPage calls library services and renders their state; it does not parse file formats or implement database logic directly. HomePage reads a local snapshot for actual counts and recently added tracks. Playback remains intentionally inactive until a later phase.
+main.tsx loads the CSS system, registers the generated service worker, and mounts React. App.tsx owns HashRouter and the route table. AppShell provides the shared frame, persistent navigation, a local-only search panel, the persistent mini-player and the Now Playing overlay. PlaybackProvider creates one shared WebPlaybackService instance for the app lifetime and exposes its state to presentation components. LibraryPage calls library services and starts playback with the current song, album or artist track-list context; it does not create audio elements. HomePage reads a local snapshot for actual counts and recently added tracks.
 
 ## Local library service
 
@@ -65,6 +66,10 @@ Database: `local-audio-library`, schema version 2. The version-2 upgrade adds mi
 | files | Blob copies for fallback imports or a file handle for direct folder/file access |
 | artwork | Deduplicated local artwork Blobs |
 | preferences | Excluded track/file keys, album/artist favourites and recent searches |
+| playback | Current track, ordered queue, shuffle/repeat modes, volume and speed |
+| history | Actual local playback-start events and measured listening duration |
+| resume | Last saved playback position per track |
+| playbackOptions | Resume-position preference and reserved transition options |
 
 The upgrade function only creates stores that are missing; it never deletes existing records. Later schema changes must increment the database version and add stores/indexes in the upgrade callback. Track IDs are stable within the selected source path across refreshes; content fingerprints are used for duplicate matching. A track is not identified by its title.
 
@@ -76,9 +81,38 @@ Fallback directory selection uses `<input type="file" webkitdirectory>`. Since t
 
 Removing a configured source removes only its future scan entry. It does not remove original device files or imported tracks. Excluded folders/tracks are hidden from the normal views and can be restored. Manual refresh scans configured, non-excluded folder sources and retained individual file handles. Fallback file-input imports are local snapshots; import the file again to replace a snapshot. No automatic or background scanning occurs.
 
+
+## Playback engine and local audio resolution
+
+The WebPlaybackService owns a single HTMLAudioElement and the authoritative playback state. It is created lazily as a shared service, not inside a route or component. The PlaybackService contract remains the boundary for a future native adapter. React subscribes through PlaybackProvider; the mini-player, Now Playing screen and browser Media Session all call the same service.
+
+Queue state is an ordered list of track IDs plus a current track ID. A song-list, album or artist launch supplies its own ordered track context. Adding to queue appends without replacing the active queue; Play next inserts immediately after the current item; the queue view can play, remove and reorder upcoming tracks. Queue and mode state are restored from the playback IndexedDB store after a reload, but playback is restored paused and requires a user gesture to resume.
+
+Shuffle modes are computed locally. Normal shuffle randomises upcoming IDs while keeping the current track fixed. Smart Shuffle applies a weighted random order based on stored play counts and last-played timestamps; tracks with lighter or older listening history receive higher weight. Repeat-one loops the current track, repeat-all wraps at the queue end, and repeat-off stops at the end.
+
+When playback begins, the engine fetches only the StoredAudioSource record keyed by the selected track ID:
+
+- Handle source: query read permission, request it again only from a user-initiated play action when the browser allows it, call getFile(), then create a temporary object URL.
+- Blob source: play the Blob already stored by the Phase 2 fallback importer. Playback does not make another copy.
+- Missing, revoked or unavailable sources become explicit playback errors. The engine does not silently rescan or re-import the library.
+
+The temporary audio URL is revoked when a different track replaces it and when the service is disposed. There is no per-track audio element. The audio source is not uploaded or added to the service-worker cache. The engine saves position checkpoints to resume, starts local history only after the browser reports actual playback, and writes measured listening time to history.
+
+The Now Playing screen reads embedded artwork from the existing artwork store. A small local canvas sample derives its ambient colour; no artwork is sent to a remote service. Motion uses existing CSS tokens and reduced-motion preferences. Sleep countdowns and track-end timers are in-memory timers and are cancelled when the app service is disposed; they are not guaranteed to survive a browser process kill.
+
+## Browser playback compatibility
+
+- Native HTML audio handles decoding supported by the browser/device. Accepted library extensions do not guarantee that every codec profile can be decoded by every browser.
+- File System Access handles and permission prompts depend on browser support. A fallback Blob is usable only while its locally stored IndexedDB record remains available.
+- Playback speed, seeking, volume and basic queue control are exposed through HTML audio.
+- Media Session metadata/actions are progressive enhancements. The presence of the API does not guarantee Android notification controls, lock-screen behaviour, headset/Bluetooth events or background continuity.
+- Crossfade is deliberately unavailable in this web engine. Browser scheduling, autoplay policy, audio output routes and the current single-element implementation do not offer reliable cross-device guarantees.
+- Gapless playback is not guaranteed. The browser may introduce a pause while decoding or opening the next file, especially across formats.
+- Native Android should implement the same service contract using a foreground media session/service, audio focus, lifecycle callbacks and SAF/MediaStore sources. The web implementation makes no claim that these native behaviours are complete.
+
 ## Privacy and offline boundary
 
-No audio, metadata, artwork or search data is sent to a remote service. The app does not use music APIs or remote artwork. IndexedDB remains origin-scoped to the current browser/device. The PWA service worker precaches static app assets only; audio formats are deliberately excluded from the cache.
+No audio, metadata, artwork or search data is sent to a remote service. The app does not use music APIs or remote artwork. IndexedDB remains origin-scoped to the current browser/device. The PWA service worker precaches static app assets only; audio formats are deliberately excluded from the cache. Local playback reads an existing IndexedDB Blob or selected file handle at runtime and does not place user audio in the service-worker cache.
 
 The local web library can persist selected file handles in supporting browsers or local Blob copies when the fallback picker is used. Browser storage can be cleared or evicted, and file-handle permission can be revoked. This is not equivalent to Android MediaStore/SAF access. A Capacitor/native adapter will be needed for broad, durable Android storage access and future playback.
 

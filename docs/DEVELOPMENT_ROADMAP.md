@@ -1,12 +1,19 @@
 # Development roadmap
 
-This roadmap tracks the web library implementation separately from later native and playback work.
+This roadmap tracks the browser library and playback foundation separately from later native Android work.
 
-## Current implementation — Phase 2: local music library
+## Phase 1 — Application foundation
+
+- [x] Mobile-first React, TypeScript and Vite application shell.
+- [x] Hash-based routing for GitHub Pages.
+- [x] Theme tokens, responsive navigation, reduced-motion defaults and PWA shell setup.
+- [x] Product, architecture and decision documentation.
+
+## Phase 2 — Local music library
 
 - [x] First-run setup with folder selection and individual file import.
 - [x] Feature-detected File System Access API directory/file pickers.
-- [x] Fallback multi-file and `webkitdirectory` imports.
+- [x] Fallback multi-file and webkitdirectory imports.
 - [x] IndexedDB schema for tracks, albums, artists, folders, audio sources, artwork and preferences.
 - [x] Browser metadata extraction for MP3, FLAC, WAV, M4A, AAC and OGG.
 - [x] Embedded front-cover artwork extraction and local artwork storage.
@@ -16,50 +23,66 @@ This roadmap tracks the web library implementation separately from later native 
 - [x] Manual folder refresh and fallback-folder reselection flow.
 - [x] Home counts and recently-added section backed by the local library.
 - [x] Architecture, browser limitations and local storage documented.
-- [ ] Physical validation on a representative set of Android browsers and large real-world libraries.
-- [ ] Native Android storage integration (deferred to Phase 8).
+- [ ] Physical validation on representative Android browsers and large real-world libraries.
+- [ ] Native Android storage integration (Phase 8).
 
-Phase 2 is the browser implementation. A successful CI build and simulated IndexedDB tests do not substitute for physical-device checks. Web playback is not part of this phase.
+## Phase 3 — Playback engine and Now Playing
 
-## Future features
+- [x] One shared browser audio element behind a platform-independent playback service.
+- [x] Resolve original file handles at play time and reuse existing fallback Blobs; do not re-import or upload music during playback.
+- [x] Explicit errors for missing files, expired permissions, decode errors and unsupported audio.
+- [x] Persistent queue, song/album/artist playback contexts, Play next, add, remove, clear and drag reorder.
+- [x] Normal shuffle, locally history-weighted Smart Shuffle, repeat off/all/one.
+- [x] Persistent mini-player and immersive Now Playing screen.
+- [x] Seek, progress, duration, volume, mute and playback-speed controls.
+- [x] Local play history, play counts, listening duration, per-track resume positions and persisted queue/settings.
+- [x] Sleep timer presets, custom countdown, stop-after-current-track, fade-out and cancel.
+- [x] Browser Media Session metadata and supported transport/seek actions.
+- [x] Artwork-derived local ambient colour, reduced-motion-aware transitions and buffering/error states.
+- [x] IndexedDB version 3 migration adds playback, history, resume and playback-options stores without deleting Phase 2 records.
+- [ ] Physical audio verification on supported Android browsers, including file-handle permission recovery and lock-screen behaviour.
+- [ ] Native Android background playback, audio focus and notification controls (Phase 8).
+- [ ] Crossfade and guaranteed gapless playback; browser support is not reliable enough to promise.
 
-### Phase 3 — Playback engine
-- Real audio playback, queue, seek, shuffle, repeat, and playback state.
-- Separate audio engine from React presentation.
-- Playback persistence and error recovery.
+The browser implementation is not equivalent to a native Android media service. Media Session actions are best-effort and background playback behaviour varies by browser and OS. Browser audio cannot guarantee crossfade or perfect gapless transitions.
 
-### Phase 4 — Library experience
-- Sorting, filtering, album/artist detail pages, playlist creation and editing.
-- Large-library virtualisation and further artwork/query optimisation.
+## Phase 4 — Expanded library experience
 
-### Phase 5 — Now Playing and audio experience
-- Full-screen Now Playing presentation.
-- Artwork-led ambient colour.
-- Lyrics and visualizer foundations where device performance allows.
-- Reliable mini-player behaviour.
+- [ ] Playlist creation, editing and queue-to-playlist save using one unified local playlist model.
+- [ ] Album and artist detail screens.
+- [ ] Sorting, filtering and large-library virtualisation.
+- [ ] Further artwork and metadata query optimisation.
 
-### Phase 6 — Customisation Studio
-- Theme, colour, typography, spacing and layout customisation.
-- Navigation ordering, visibility, icon, label and supported style choices.
-- Screen-specific presentation, motion options and artwork layouts.
-- Presets with local save and import/export.
+## Phase 5 — Audio experience expansion
 
-### Phase 7 — Collections and insight
-- Separate smart-collections area for On Repeat, Forgotten Favourites, Most Played, and similar views.
-- Local listening statistics and history.
-- No cloud analytics or data collection.
+- [ ] Full lyrics experience with local or explicitly supported sources.
+- [ ] Visualizer foundations where device performance allows.
+- [ ] Additional audio presentation polish without introducing fake playback or streaming features.
 
-### Phase 8 — Android integration and hardening
-- Add Capacitor or a suitable native Android shell when app requirements are defined.
-- Implement Android SAF/MediaStore access, background playback, media notifications/session integration, audio focus and lifecycle handling.
-- Verify storage permissions, device compatibility, battery behaviour and release packaging.
+## Phase 6 — Customisation Studio
+
+- [ ] Theme, colour, typography, spacing and layout customisation.
+- [ ] Navigation ordering, visibility, icon, label and supported style choices.
+- [ ] Screen-specific presentation, motion options and artwork layouts.
+- [ ] Presets with local save and import/export.
+
+## Phase 7 — Collections and insight
+
+- [ ] Separate smart-collections area for On Repeat, Forgotten Favourites, Most Played and similar views.
+- [ ] Local listening statistics and history presentation.
+- [ ] No cloud analytics or data collection.
+
+## Phase 8 — Android integration and hardening
+
+- [ ] Add Capacitor or a suitable native Android shell when required Android services are defined.
+- [ ] Implement Android SAF/MediaStore access, native background playback, a foreground media service, media notifications/session integration, audio focus and lifecycle handling.
+- [ ] Verify storage permissions, device compatibility, battery behaviour, Bluetooth/headset/phone-call interruptions and release packaging.
+- [ ] Evaluate native crossfade and gapless support with actual devices and codecs.
 
 ## Explicitly deferred
 
-- Audio playback, queue management, background playback and Now Playing.
-- Playlist creation/editing and album/artist detail screens.
-- Native Android storage APIs and Capacitor.
-- Lyrics, visualizers, smart collections and detailed listening statistics.
+- Native Android background playback, Android notifications, audio focus and native file APIs.
+- Guaranteed crossfade and gapless transitions in the browser.
 - Full Customisation Studio and preset exchange.
-- UI sound effects and haptic feedback.
+- Lyrics and visualizer experiences.
 - Final product name, logo and brand assets.

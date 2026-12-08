@@ -11,8 +11,12 @@ export interface Track {
   artworkUri?: string;
   addedAt?: string;
   lastPlayedAt?: string;
-  /** Number of completed plays recorded locally, when available. */
+  /** Number of actual playback starts recorded locally. */
   playCount?: number;
+  artist?: string;
+  album?: string;
+  artworkId?: string;
+  isFavourite?: boolean;
 }
 
 export interface Album {
@@ -43,13 +47,59 @@ export interface Playlist {
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
 export type RepeatMode = 'off' | 'all' | 'one';
+export type ShuffleMode = 'off' | 'normal' | 'smart';
+export type SleepTimerMode = 'off' | 'countdown' | 'track-end';
 
 export interface PlaybackState {
   status: PlaybackStatus;
   currentTrackId: string | null;
+  /** Ordered queue including the current track and tracks already played. */
   queueTrackIds: string[];
   positionMs: number;
   durationMs: number;
-  shuffleEnabled: boolean;
+  shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
+  playbackRate: number;
+  volume: number;
+  muted: boolean;
+  isBuffering: boolean;
+  error: string | null;
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerEndsAt: number | null;
+  sleepTimerRemainingMs: number;
+}
+
+export interface PersistedPlaybackState {
+  id: 'current';
+  currentTrackId: string | null;
+  queueTrackIds: string[];
+  shuffleMode: ShuffleMode;
+  repeatMode: RepeatMode;
+  playbackRate: number;
+  volume: number;
+  muted: boolean;
+  updatedAt: string;
+}
+
+export interface PlaybackOptions {
+  id: 'playback-options';
+  resumePositionEnabled: boolean;
+  /** The web engine deliberately reports crossfade as unavailable. */
+  crossfadeEnabled: boolean;
+  crossfadeDurationSeconds: number;
+  gaplessEnabled: boolean;
+}
+
+export interface TrackResumePosition {
+  trackId: string;
+  positionMs: number;
+  updatedAt: string;
+}
+
+export interface PlaybackHistoryEntry {
+  id: string;
+  trackId: string;
+  startedAt: string;
+  listenedMs: number;
+  completed: boolean;
 }

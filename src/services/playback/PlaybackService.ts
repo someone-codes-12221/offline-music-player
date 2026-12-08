@@ -2,10 +2,7 @@ import type { PlaybackState, Track } from '../../types/music';
 
 /**
  * Platform-independent playback contract.
- *
- * Phase 1 deliberately defines the boundary without supplying an audio engine.
- * A later web or native adapter can implement this interface without coupling
- * playback state to React components.
+ * Web and native implementations share the same UI-facing state and commands.
  */
 export interface PlaybackService {
   getState(): PlaybackState;

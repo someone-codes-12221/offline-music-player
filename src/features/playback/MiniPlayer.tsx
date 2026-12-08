@@ -1,26 +1,39 @@
-import { Music2 } from 'lucide-react';
-import type { Track } from '../../types/music';
+import { Pause, Play } from 'lucide-react';
+import { Artwork } from '../../components/common/Artwork';
+import type { LibraryTrack } from '../../types/library';
+import type { PlaybackState } from '../../types/music';
+import type { WebPlaybackService } from '../../services/playback/WebPlaybackService';
 
 interface MiniPlayerProps {
-  track: Track | null;
+  track: LibraryTrack | null;
+  state: PlaybackState;
+  service: WebPlaybackService;
+  onOpen: () => void;
 }
 
-export function MiniPlayer({ track }: MiniPlayerProps) {
-  if (!track) {
-    return null;
-  }
+export function MiniPlayer({ track, state, service, onOpen }: MiniPlayerProps) {
+  if (!track) return null;
+  const progress = state.durationMs > 0 ? Math.min(100, (state.positionMs / state.durationMs) * 100) : 0;
 
   return (
-    <div className="mini-player" aria-label="Current track">
-      <div className="mini-player__artwork" aria-hidden="true">
-        <Music2 size={18} strokeWidth={1.5} />
-      </div>
-      <div className="mini-player__metadata">
-        <span className="mini-player__title">{track.title}</span>
-        <span className="mini-player__artist">
-          {track.artistIds.length > 0 ? 'Track details' : 'Unknown artist'}
+    <aside className="mini-player" aria-label="Now playing">
+      <button className="mini-player__open" type="button" onClick={onOpen} aria-label={'Open now playing: ' + track.title}>
+        <Artwork artworkId={track.artworkId} alt="" className="mini-player__artwork" />
+        <span className="mini-player__metadata">
+          <strong className="mini-player__title">{track.title}</strong>
+          <span className="mini-player__artist">{track.artist || 'Unknown Artist'}</span>
         </span>
-      </div>
-    </div>
+      </button>
+      <button
+        className="mini-player__toggle"
+        type="button"
+        aria-label={state.status === 'playing' ? 'Pause' : 'Play'}
+        onClick={() => void (state.status === 'playing' ? service.pause() : service.play())}
+      >
+        {state.status === 'playing' ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" />}
+      </button>
+      <span className="mini-player__progress" aria-hidden="true"><span style={{ width: progress + '%' }} /></span>
+      {state.isBuffering ? <span className="mini-player__loading" aria-label="Buffering" /> : null}
+    </aside>
   );
 }

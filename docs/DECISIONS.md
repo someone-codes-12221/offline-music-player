@@ -71,3 +71,34 @@
 ## D-018 — Duplicates are not title-based
 **Decision:** Use sampled file-content fingerprints and folder-relative source identity, never title alone.  
 **Reason:** Different audio files can share titles; rescans of the same source path should update the existing record rather than create a duplicate.
+
+
+## D-019 — One shared browser audio engine
+
+**Decision:** A single lazily-created WebPlaybackService owns one HTMLAudioElement, queue, state, local source resolution and browser media integration. React consumes it through one application-level provider.
+
+**Reason:** Navigation must not create, reset or multiply playback engines. The same contract can later be implemented by a native Android service.
+
+## D-020 — Playback metadata is separate from audio bytes
+
+**Decision:** Persist queue state, resume positions, playback settings and listening-history events in new IndexedDB stores. At play time, resolve only the selected track's existing StoredAudioSource. Handle-backed files use a short-lived object URL; Phase 2 fallback Blobs are used as already stored. Revoke temporary URLs on track replacement/disposal.
+
+**Reason:** Playback should reuse original file handles wherever available and must not silently duplicate the whole music library.
+
+## D-021 — Listening history is local and event-based
+
+**Decision:** Record history only after the browser emits an actual playing event, and update listened duration from audio time updates. Keep play counts, last-played timestamps and resume positions on-device.
+
+**Reason:** This provides real data for Smart Shuffle without inventing plays or collecting listening analytics remotely.
+
+## D-022 — Browser transition limits are explicit
+
+**Decision:** Do not claim crossfade or perfect gapless playback in the browser implementation. Browser codec support, audio scheduling, autoplay rules and output routing vary by device.
+
+**Reason:** A false reliability promise would undermine the offline player. Native Android can evaluate stronger support behind the existing playback boundary.
+
+## D-023 — Browser Media Session is progressive enhancement
+
+**Decision:** Register metadata, transport and seek actions only where navigator.mediaSession is available, and document OS/browser-specific limitations.
+
+**Reason:** Media Session availability does not itself provide a reliable Android foreground service, notification controls, audio focus or Bluetooth lifecycle events.

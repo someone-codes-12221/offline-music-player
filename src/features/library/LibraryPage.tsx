@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Disc3, Heart, ListMusic, Mic2, MoreHorizontal, Music2, RefreshCw,
+  Disc3, Heart, ListMusic, Mic2, MoreHorizontal, Music2, Play, RefreshCw,
   Folder, FolderMinus, FolderPlus, FileAudio, AlertCircle, Check, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -18,6 +18,7 @@ import {
   scanReselectedFolder, type ScanProgress,
 } from '../../services/library/scanner';
 import { SUPPORTED_AUDIO_ACCEPT } from '../../services/library/audioFormats';
+import { usePlayback } from '../playback/PlaybackContext';
 import { pickAudioFiles, pickMusicDirectory, requestReadPermission } from '../../platform/web/BrowserFileAccess';
 import './library.css';
 
@@ -56,6 +57,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function LibraryPage() {
+  const playback = usePlayback();
   const [selectedSection, setSelectedSection] = useState<LibrarySection>('songs');
   const [listLimits, setListLimits] = useState<Record<LibrarySection, number>>({
     songs: 80, albums: 80, artists: 80, playlists: 80, favourites: 80,
@@ -257,6 +259,12 @@ export function LibraryPage() {
     setNotice('Source removed. Your original music files and already imported library entries were not deleted.');
   };
 
+  const playTracks = (tracks: LibraryTrack[], startTrackId: string) => {
+    void playback.playContext(tracks, startTrackId).catch((error: unknown) => {
+      setNotice(error instanceof Error ? error.message : 'The selected track could not be played.');
+    });
+  };
+
   const toggleTrack = async (track: LibraryTrack) => {
     await setTrackFavourite(track.id, !track.isFavourite);
     await refreshView();
@@ -297,7 +305,7 @@ export function LibraryPage() {
   const progressPercent = scanStats.discovered ? Math.round((scanStats.processed / scanStats.discovered) * 100) : 0;
   const hasSources = Boolean(snapshot?.folders.length || visibleTracks.length || snapshot?.preferences.excludedTrackIds.length);
 
-  const renderTrack = (track: LibraryTrack) => (
+  const renderTrack = (track: LibraryTrack, context: LibraryTrack[] = visibleTracks) => (
     <article className="library-track" key={track.id}>
       <Artwork artworkId={track.artworkId} alt={track.album + ' artwork'} className="library-track__art" />
       <div className="library-track__copy">
@@ -305,6 +313,7 @@ export function LibraryPage() {
         <span>{track.artist} <i>·</i> {track.album}</span>
       </div>
       <span className="library-track__duration">{formatDuration(track.durationMs)}</span>
+      <button className="library-icon-button" type="button" aria-label={'Play ' + track.title} onClick={() => playTracks(context, track.id)}><Play size={16} fill="currentColor" /></button>
       <button className={'library-icon-button' + (track.isFavourite ? ' is-favourite' : '')} type="button" aria-label={track.isFavourite ? 'Remove song from favourites' : 'Add song to favourites'} onClick={() => void toggleTrack(track)}>
         <Heart size={17} fill={track.isFavourite ? 'currentColor' : 'none'} />
       </button>
@@ -313,6 +322,8 @@ export function LibraryPage() {
       </button>
       {openTrackMenu === track.id ? (
         <div className="library-track__menu">
+          <button type="button" onClick={() => void playback.service.playNext(track)}><Play size={15} /> Play next</button>
+          <button type="button" onClick={() => void playback.service.addToQueue(track)}><ListMusic size={15} /> Add to queue</button>
           <button type="button" onClick={() => void excludeOneTrack(track)}><FolderMinus size={15} /> Exclude from library</button>
           <span>Original audio file stays untouched.</span>
         </div>
@@ -320,7 +331,9 @@ export function LibraryPage() {
     </article>
   );
 
-  const renderAlbum = (album: LibraryAlbum) => (
+  const renderAlbum = (album: LibraryAlbum) => {
+    const albumTracks = visibleTracks.filter((track) => track.albumId === album.id).sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
+    return (
     <article className="library-collection" key={album.id}>
       <Artwork artworkId={album.artworkId} alt={album.title + ' artwork'} className="library-collection__art" />
       <div className="library-collection__copy">
@@ -328,14 +341,17 @@ export function LibraryPage() {
         <span>{album.artistName}</span>
         <small>{album.trackCount} {album.trackCount === 1 ? 'track' : 'tracks'}</small>
       </div>
+      <button className="library-icon-button" type="button" aria-label={'Play album ' + album.title} disabled={!albumTracks.length} onClick={() => { if (albumTracks[0]) playTracks(albumTracks, albumTracks[0].id); }}><Play size={16} fill="currentColor" /></button>
       <button className={'library-icon-button' + (album.isFavourite ? ' is-favourite' : '')} type="button" aria-label={album.isFavourite ? 'Remove album from favourites' : 'Add album to favourites'} onClick={() => void toggleAlbum(album)}>
         <Heart size={16} fill={album.isFavourite ? 'currentColor' : 'none'} />
       </button>
     </article>
-  );
+    );
+  };
 
   const renderArtist = (artist: LibraryArtist) => {
     const artworkId = visibleTracks.find((track) => track.artistIds.includes(artist.id) && track.artworkId)?.artworkId;
+    const artistTracks = visibleTracks.filter((track) => track.artistIds.includes(artist.id)).sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
     return (
       <article className="library-collection library-collection--artist" key={artist.id}>
         <Artwork artworkId={artworkId} alt={artist.name + ' artwork'} className="library-collection__art" />
@@ -343,6 +359,7 @@ export function LibraryPage() {
           <strong>{artist.name}</strong>
           <span>{artist.trackIds.length} {artist.trackIds.length === 1 ? 'song' : 'songs'}</span>
         </div>
+        <button className="library-icon-button" type="button" aria-label={'Play artist ' + artist.name} disabled={!artistTracks.length} onClick={() => { if (artistTracks[0]) playTracks(artistTracks, artistTracks[0].id); }}><Play size={16} fill="currentColor" /></button>
         <button className={'library-icon-button' + (artist.isFavourite ? ' is-favourite' : '')} type="button" aria-label={artist.isFavourite ? 'Remove artist from favourites' : 'Add artist to favourites'} onClick={() => void toggleArtist(artist)}>
           <Heart size={16} fill={artist.isFavourite ? 'currentColor' : 'none'} />
         </button>
@@ -482,7 +499,7 @@ export function LibraryPage() {
             {activeSection === 'favourites' ? (
               (visibleTracks.some((track) => track.isFavourite) || snapshot?.albums.some((album) => album.isFavourite) || snapshot?.artists.some((artist) => artist.isFavourite)) ? (
                 <div className="library-favourites">
-                  {visibleTracks.some((track) => track.isFavourite) ? <><h3>SONGS</h3><div className="library-track-list">{visibleTracks.filter((track) => track.isFavourite).slice(0, listLimit).map(renderTrack)}</div></> : null}
+                  {visibleTracks.some((track) => track.isFavourite) ? <><h3>SONGS</h3><div className="library-track-list">{visibleTracks.filter((track) => track.isFavourite).slice(0, listLimit).map((track) => renderTrack(track, visibleTracks.filter((item) => item.isFavourite)))}</div></> : null}
                   {snapshot?.albums.some((album) => album.isFavourite) ? <><h3>ALBUMS</h3><div className="library-collection-grid">{snapshot.albums.filter((album) => album.isFavourite).slice(0, listLimit).map(renderAlbum)}</div></> : null}
                   {snapshot?.artists.some((artist) => artist.isFavourite) ? <><h3>ARTISTS</h3><div className="library-collection-grid">{snapshot.artists.filter((artist) => artist.isFavourite).slice(0, listLimit).map(renderArtist)}</div></> : null}
                 </div>
