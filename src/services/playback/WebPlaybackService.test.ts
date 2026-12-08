@@ -168,17 +168,18 @@ describe('WebPlaybackService', () => {
     const source = { connect: vi.fn(), disconnect: vi.fn() };
     let contextState: AudioContextState = 'suspended';
     const context = {
-      state: contextState,
+      get state() { return contextState; },
       destination: {},
       createAnalyser: vi.fn(() => analyser),
       createMediaElementSource: vi.fn(() => source),
-      resume: vi.fn(async () => { contextState = 'running'; Object.defineProperty(context, 'state', { value: contextState }); }),
+      resume: vi.fn(async () => { contextState = 'running'; }),
       close: vi.fn(async () => undefined),
     };
     vi.stubGlobal('AudioContext', vi.fn(function MockAudioContext() { return context; }));
     service = new WebPlaybackService(audio);
 
     const first = await service.resumeAudioAnalysis();
+    contextState = 'suspended';
     const second = await service.resumeAudioAnalysis();
 
     expect(first).toBe(analyser);
@@ -187,7 +188,7 @@ describe('WebPlaybackService', () => {
     expect(source.connect).toHaveBeenCalledTimes(1);
     expect(source.connect).toHaveBeenCalledWith(analyser);
     expect(analyser.connect).toHaveBeenCalledWith(context.destination);
-    expect(context.resume).toHaveBeenCalledTimes(1);
+    expect(context.resume).toHaveBeenCalledTimes(2);
     expect(context.resume.mock.invocationCallOrder[0]).toBeLessThan(
       context.createMediaElementSource.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );
