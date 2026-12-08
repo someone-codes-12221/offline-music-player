@@ -31,20 +31,15 @@ export function NowPlayingScreen() {
   const [customMinutes, setCustomMinutes] = useState('30');
   const [fadeSeconds, setFadeSeconds] = useState('0');
   const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [palette, setPalette] = useState('rgba(126, 143, 129, 0.20)');
-  const [favourite, setFavourite] = useState(false);
-
-  useEffect(() => {
-    setFavourite(Boolean(currentTrack?.isFavourite));
-  }, [currentTrack?.id, currentTrack?.isFavourite]);
+  const [artworkPalettes, setArtworkPalettes] = useState<Record<string, string>>({});
+  const [favouriteOverrides, setFavouriteOverrides] = useState<Record<string, boolean>>({});
+  const palette = currentTrack ? artworkPalettes[currentTrack.id] ?? 'rgba(126, 143, 129, 0.20)' : 'rgba(126, 143, 129, 0.20)';
+  const favourite = currentTrack ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite) : false;
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | undefined;
-    if (!currentTrack?.artworkId) {
-      setPalette('rgba(126, 143, 129, 0.18)');
-      return () => { cancelled = true; };
-    }
+    if (!currentTrack?.artworkId) return () => { cancelled = true; };
     void getArtwork(currentTrack.artworkId).then((record) => {
       if (!record || cancelled) return;
       objectUrl = URL.createObjectURL(record.blob);
@@ -72,9 +67,9 @@ export function NowPlayingScreen() {
           const r = Math.round(red / count);
           const g = Math.round(green / count);
           const b = Math.round(blue / count);
-          setPalette('rgba(' + r + ', ' + g + ', ' + b + ', 0.25)');
+          setArtworkPalettes((previous) => ({ ...previous, [currentTrack.id]: 'rgba(' + r + ', ' + g + ', ' + b + ', 0.25)' }));
         } catch {
-          setPalette('rgba(126, 143, 129, 0.18)');
+          setArtworkPalettes((previous) => ({ ...previous, [currentTrack.id]: 'rgba(126, 143, 129, 0.20)' }));
         }
       };
       image.src = objectUrl;
@@ -99,7 +94,7 @@ export function NowPlayingScreen() {
   const style = { '--player-artwork-glow': palette } as CSSProperties;
   const toggleFavourite = async () => {
     const next = !favourite;
-    setFavourite(next);
+    setFavouriteOverrides((previous) => ({ ...previous, [currentTrack.id]: next }));
     await setTrackFavourite(currentTrack.id, next);
     service.setLibraryTracks([{ ...currentTrack, isFavourite: next }]);
   };
