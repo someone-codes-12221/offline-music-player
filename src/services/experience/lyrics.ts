@@ -44,7 +44,6 @@ export function parseLrc(content: string): ParsedLyrics {
       continue;
     }
 
-    const stampPattern = /^\s*\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/;
     const matches = [...rawLine.matchAll(/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)];
     if (matches.length > 0 && rawLine.trimStart().startsWith('[')) {
       const text = rawLine.replace(/^\s*(?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*)+/, '');
