@@ -329,11 +329,6 @@ export function NowPlayingScreen() {
                     strokeDashoffset={100 - progress}
                   />
                 </svg>
-                <div className="np-playing-artwork__time" aria-label={formatPlaybackTime(timelinePositionMs, timelineDurationMs) + ' elapsed'}>
-                  <span>{formatPlaybackTime(timelinePositionMs, timelineDurationMs)}</span>
-                  <i />
-                  <span>{formatPlaybackTime(timelineDurationMs, timelineDurationMs)}</span>
-                </div>
                 {state.isBuffering || state.status === 'loading'
                   ? <span className="now-playing-buffering">LOADING</span>
                   : null}

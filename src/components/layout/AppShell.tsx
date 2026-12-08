@@ -128,14 +128,20 @@ export function AppShell() {
           </div>
         ) : null}
 
-        <main className="app-content"><Outlet /></main>
+        <main className={'app-content' + (playback.currentTrack ? ' app-content--with-mini-player' : '')}>
+          <Outlet />
+        </main>
         <footer className="app-footer">
-          <MiniPlayer
-            track={playback.currentTrack}
-            state={playback.state}
-            service={playback.service}
-            onOpen={playback.openNowPlaying}
-          />
+          {playback.currentTrack ? (
+            <div className="mini-player-dock">
+              <MiniPlayer
+                track={playback.currentTrack}
+                state={playback.state}
+                service={playback.service}
+                onOpen={playback.openNowPlaying}
+              />
+            </div>
+          ) : null}
           <BottomNavigation />
         </footer>
       </div>

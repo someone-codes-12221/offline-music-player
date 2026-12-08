@@ -115,7 +115,11 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'A Quiet Signal' })).toBeInTheDocument();
     expect(screen.getByText('North Window')).toBeInTheDocument();
     expect(screen.getByText('Night Studies')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })).toHaveAttribute('aria-valuenow', '6.666666666666667');
+    const artworkProgress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
+    expect(artworkProgress).toHaveAttribute('aria-valuenow', '6.666666666666667');
+    expect(artworkProgress.parentElement?.querySelector('.np-playing-artwork__time')).toBeNull();
+    expect(screen.getByText('0:12')).toBeInTheDocument();
+    expect(screen.getByText('3:00')).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Track position' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Previous track' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
