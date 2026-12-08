@@ -47,18 +47,79 @@ const thirdTrack: LibraryTrack = {
 
 let service: WebPlaybackService | undefined;
 let revoke: ReturnType<typeof vi.fn>;
+let objectUrlCounter = 0;
 
-function createAudio(): HTMLAudioElement {
-  const audio = document.createElement('audio');
-  Object.defineProperty(audio, 'duration', { configurable: true, value: 120 });
-  Object.defineProperty(audio, 'readyState', { configurable: true, value: 1 });
+interface TestAudio extends HTMLAudioElement {
+  setMetadata(durationSeconds: number): void;
+  setPosition(seconds: number): void;
+  dispatchStaleMetadata(durationSeconds: number): void;
+}
+
+function createAudio(autoMetadata = true): TestAudio {
+  const audio = document.createElement('audio') as TestAudio;
+  let duration = Number.NaN;
+  let readyState = 0;
+  let currentTime = 0;
+  let paused = true;
+  let ended = false;
+
+  Object.defineProperties(audio, {
+    duration: {
+      configurable: true,
+      get: () => duration,
+    },
+    readyState: {
+      configurable: true,
+      get: () => readyState,
+    },
+    currentTime: {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => { currentTime = value; },
+    },
+    paused: {
+      configurable: true,
+      get: () => paused,
+    },
+    ended: {
+      configurable: true,
+      get: () => ended,
+    },
+  });
+
+  audio.setMetadata = (nextDuration) => {
+    duration = nextDuration;
+    readyState = 1;
+    audio.dispatchEvent(new Event('loadedmetadata'));
+    audio.dispatchEvent(new Event('durationchange'));
+  };
+  audio.setPosition = (seconds) => {
+    currentTime = seconds;
+    audio.dispatchEvent(new Event('timeupdate'));
+  };
+  audio.dispatchStaleMetadata = (staleDuration) => {
+    duration = staleDuration;
+    readyState = 0;
+    audio.dispatchEvent(new Event('loadedmetadata'));
+    audio.dispatchEvent(new Event('durationchange'));
+  };
+
   audio.play = vi.fn(async () => {
+    if (autoMetadata && audio.src && readyState < 1) audio.setMetadata(120);
+    paused = false;
+    ended = false;
     audio.dispatchEvent(new Event('playing'));
   });
   audio.pause = vi.fn(() => {
+    paused = true;
     audio.dispatchEvent(new Event('pause'));
   });
-  audio.load = vi.fn();
+  audio.load = vi.fn(() => {
+    duration = Number.NaN;
+    readyState = 0;
+    currentTime = 0;
+    ended = false;
+  });
   return audio;
 }
 
@@ -77,9 +138,10 @@ beforeEach(async () => {
   await deleteDB('local-audio-library');
   await openLibraryDatabase();
   revoke = vi.fn();
+  objectUrlCounter = 0;
   Object.defineProperty(URL, 'createObjectURL', {
     configurable: true,
-    value: vi.fn(() => 'blob:local-audio-test'),
+    value: vi.fn(() => 'blob:local-audio-test-' + (++objectUrlCounter)),
   });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke });
 });
@@ -124,6 +186,107 @@ describe('WebPlaybackService', () => {
     expect(service.getState().currentTrackId).toBe(firstTrack.id);
     await service.skipToNext();
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
+  });
+
+  it('clears the previous duration and progress until the new track metadata arrives', async () => {
+    const longTrack = { ...firstTrack, durationMs: 600_000 };
+    const shortTrack = { ...secondTrack, durationMs: 30_000 };
+    const nextLongTrack = { ...thirdTrack, durationMs: 420_000 };
+    await saveTrack(longTrack);
+    await saveTrack(shortTrack);
+    await saveTrack(nextLongTrack);
+    const audio = createAudio(false);
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([longTrack, shortTrack, nextLongTrack], longTrack.id);
+
+    audio.setMetadata(600);
+    audio.setPosition(75);
+    expect(service.getState().durationMs).toBe(600_000);
+    expect(service.getState().positionMs).toBe(75_000);
+
+    const toShortTrack = service.skipToNext();
+    expect(service.getState().currentTrackId).toBe(shortTrack.id);
+    expect(service.getState().positionMs).toBe(0);
+    expect(service.getState().durationMs).toBe(0);
+    await toShortTrack;
+
+    audio.dispatchStaleMetadata(600);
+    audio.setPosition(42);
+    expect(service.getState().durationMs).toBe(0);
+    expect(service.getState().positionMs).toBe(0);
+
+    audio.setMetadata(30);
+    expect(service.getState().durationMs).toBe(30_000);
+    expect(service.getState().positionMs).toBe(0);
+    await service.seek(12_000);
+    expect(service.getState().positionMs).toBe(12_000);
+
+    const toLongTrack = service.skipToNext();
+    expect(service.getState().currentTrackId).toBe(nextLongTrack.id);
+    expect(service.getState().positionMs).toBe(0);
+    expect(service.getState().durationMs).toBe(0);
+    await toLongTrack;
+    audio.setMetadata(420);
+    expect(service.getState().durationMs).toBe(420_000);
+    expect(service.getState().positionMs).toBe(0);
+  });
+
+  it('keeps rapid Next presses moving from the latest selected track', async () => {
+    const fourthTrack = { ...thirdTrack, id: 'track-d', title: 'Fourth track', fileName: 'fourth.mp3' };
+    for (const track of [firstTrack, secondTrack, thirdTrack, fourthTrack]) await saveTrack(track);
+    service = new WebPlaybackService(createAudio(false));
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack, thirdTrack, fourthTrack], firstTrack.id);
+
+    const firstNext = service.skipToNext();
+    const secondNext = service.skipToNext();
+    const thirdNext = service.skipToNext();
+    await Promise.all([firstNext, secondNext, thirdNext]);
+
+    expect(service.getState().currentTrackId).toBe(fourthTrack.id);
+    expect(service.getState().positionMs).toBe(0);
+    expect(service.getState().durationMs).toBe(0);
+  });
+
+  it('ignores timeline events before the active metadata loads and reports decode failure cleanly', async () => {
+    await saveTrack(firstTrack);
+    const audio = createAudio(false);
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    audio.dispatchStaleMetadata(240);
+    audio.setPosition(45);
+    expect(service.getState().durationMs).toBe(0);
+    expect(service.getState().positionMs).toBe(0);
+
+    Object.defineProperty(audio, 'error', { configurable: true, value: { code: 4 } });
+    audio.dispatchEvent(new Event('error'));
+    expect(service.getState().status).toBe('error');
+    expect(service.getState().durationMs).toBe(0);
+    expect(service.getState().positionMs).toBe(0);
+    expect(service.getState().error).toMatch(/cannot decode/i);
+  });
+
+  it('resets the timeline when a track is selected directly from the queue', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    const audio = createAudio(false);
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+    audio.setMetadata(300);
+    audio.setPosition(110);
+
+    const switching = service.playQueuedTrack(secondTrack.id);
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
+    expect(service.getState().positionMs).toBe(0);
+    expect(service.getState().durationMs).toBe(0);
+    await switching;
+    audio.setMetadata(18);
+    expect(service.getState().durationMs).toBe(18_000);
+    expect(service.getState().positionMs).toBe(0);
   });
 
   it('flushes measured listening time on pause without counting resume as a new play', async () => {
@@ -231,7 +394,7 @@ describe('WebPlaybackService', () => {
     await service.initialize();
     await service.playContext([firstTrack, secondTrack], firstTrack.id);
     await service.skipToNext();
-    expect(revoke).toHaveBeenCalledWith('blob:local-audio-test');
+    expect(revoke).toHaveBeenCalledWith('blob:local-audio-test-1');
   });
 
   it('supports queue additions, Play next, removal, reordering and clearing upcoming tracks', async () => {
