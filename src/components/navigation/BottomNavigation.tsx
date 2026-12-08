@@ -37,9 +37,11 @@ export function BottomNavigation() {
   useEffect(() => {
     if (!isLibraryRoute || positiveModulo(position, CATEGORY_COUNT) === selectedRouteIndex) return;
 
-    setIsRebasing(true);
-    setPosition(CENTER_COPY_START + selectedRouteIndex);
-    const frame = window.requestAnimationFrame(() => setIsRebasing(false));
+    const frame = window.requestAnimationFrame(() => {
+      setIsRebasing(true);
+      setPosition(CENTER_COPY_START + selectedRouteIndex);
+      window.requestAnimationFrame(() => setIsRebasing(false));
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [isLibraryRoute, position, selectedRouteIndex]);
 
