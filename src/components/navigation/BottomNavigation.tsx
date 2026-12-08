@@ -191,7 +191,7 @@ export function BottomNavigation() {
 
     event.preventDefault();
     suppressNextClick.current = true;
-    window.setTimeout(() => { suppressNextClick.current = false; }, 400);
+    window.setTimeout(() => { suppressNextClick.current = false; }, 0);
 
     // A swipe interrupts any pending icon-tap animation. Updating the ref
     // synchronously means rapid/reversed gestures never use a stale React state.
