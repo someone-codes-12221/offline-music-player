@@ -8,10 +8,11 @@ import {
 } from 'react';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackOptions, PlaybackState } from '../../types/music';
-import { getWebPlaybackService, type WebPlaybackService } from '../../services/playback/WebPlaybackService';
+import type { PlaybackService } from '../../services/playback/PlaybackService';
+import { getWebPlaybackService } from '../../services/playback/WebPlaybackService';
 
 interface PlaybackContextValue {
-  service: WebPlaybackService;
+  service: PlaybackService;
   state: PlaybackState;
   currentTrack: LibraryTrack | null;
   queueTracks: LibraryTrack[];

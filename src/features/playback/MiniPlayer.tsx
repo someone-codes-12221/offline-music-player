@@ -2,12 +2,12 @@ import { Pause, Play } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
-import type { WebPlaybackService } from '../../services/playback/WebPlaybackService';
+import type { PlaybackService } from '../../services/playback/PlaybackService';
 
 interface MiniPlayerProps {
   track: LibraryTrack | null;
   state: PlaybackState;
-  service: WebPlaybackService;
+  service: PlaybackService;
   onOpen: () => void;
 }
 

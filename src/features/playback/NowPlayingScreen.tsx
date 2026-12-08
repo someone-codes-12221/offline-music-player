@@ -35,12 +35,14 @@ export function NowPlayingScreen() {
   const [favouriteOverrides, setFavouriteOverrides] = useState<Record<string, boolean>>({});
   const palette = currentTrack ? artworkPalettes[currentTrack.id] ?? 'rgba(126, 143, 129, 0.20)' : 'rgba(126, 143, 129, 0.20)';
   const favourite = currentTrack ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite) : false;
+  const activeTrackId = currentTrack?.id;
+  const activeArtworkId = currentTrack?.artworkId;
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | undefined;
-    if (!currentTrack?.artworkId) return () => { cancelled = true; };
-    void getArtwork(currentTrack.artworkId).then((record) => {
+    if (!activeTrackId || !activeArtworkId) return () => { cancelled = true; };
+    void getArtwork(activeArtworkId).then((record) => {
       if (!record || cancelled) return;
       objectUrl = URL.createObjectURL(record.blob);
       const image = new Image();
@@ -67,9 +69,9 @@ export function NowPlayingScreen() {
           const r = Math.round(red / count);
           const g = Math.round(green / count);
           const b = Math.round(blue / count);
-          setArtworkPalettes((previous) => ({ ...previous, [currentTrack.id]: 'rgba(' + r + ', ' + g + ', ' + b + ', 0.25)' }));
+          setArtworkPalettes((previous) => ({ ...previous, [activeTrackId]: 'rgba(' + r + ', ' + g + ', ' + b + ', 0.25)' }));
         } catch {
-          setArtworkPalettes((previous) => ({ ...previous, [currentTrack.id]: 'rgba(126, 143, 129, 0.20)' }));
+          setArtworkPalettes((previous) => ({ ...previous, [activeTrackId]: 'rgba(126, 143, 129, 0.20)' }));
         }
       };
       image.src = objectUrl;
@@ -78,7 +80,7 @@ export function NowPlayingScreen() {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [currentTrack?.id, currentTrack?.artworkId]);
+  }, [activeTrackId, activeArtworkId]);
 
   const queueIndex = state.currentTrackId ? state.queueTrackIds.indexOf(state.currentTrackId) : -1;
   const upcomingIds = useMemo(

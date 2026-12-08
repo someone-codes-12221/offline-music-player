@@ -23,17 +23,12 @@ import {
   updateListeningHistory,
 } from '../library/database';
 import { moveQueueItem, smartShuffle, shuffleUpcoming } from './queue';
+import type { PlaybackService, SleepTimerRequest } from './PlaybackService';
 
 interface AudioPermissionHandle {
   queryPermission?: (options: { mode: 'read' }) => Promise<PermissionState>;
   requestPermission?: (options: { mode: 'read' }) => Promise<PermissionState>;
   getFile: () => Promise<File>;
-}
-
-export interface SleepTimerRequest {
-  minutes?: number;
-  stopAfterCurrentTrack?: boolean;
-  fadeSeconds?: number;
 }
 
 const INITIAL_STATE: PlaybackState = {
@@ -79,7 +74,7 @@ function audioErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The audio file could not be opened.';
 }
 
-export class WebPlaybackService {
+export class WebPlaybackService implements PlaybackService {
   private readonly audio: HTMLAudioElement;
   private readonly listeners = new Set<(state: PlaybackState) => void>();
   private readonly tracks = new Map<string, LibraryTrack>();
