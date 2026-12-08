@@ -5,6 +5,7 @@ import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
 import { usePlayback } from '../../features/playback/PlaybackContext';
 import { AppShell } from './AppShell';
+import '../../styles/global.css';
 
 vi.mock('../../features/playback/PlaybackContext', () => ({ usePlayback: vi.fn() }));
 vi.mock('../../features/playback/NowPlayingScreen', () => ({ NowPlayingScreen: () => null }));
@@ -79,4 +80,27 @@ describe('AppShell mini-player dock', () => {
     expect(container.querySelector('.mini-player-dock')).toBeNull();
     expect(container.querySelector('.app-content')).not.toHaveClass('app-content--with-mini-player');
   });
+
+  it('keeps the app content width-constrained at a 320px viewport', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 });
+
+    try {
+      const { container } = renderAppShell(null);
+      const appContent = container.querySelector<HTMLElement>('.app-content');
+      const appFrame = container.querySelector<HTMLElement>('.app-frame');
+
+      expect(appContent).not.toBeNull();
+      expect(appFrame).not.toBeNull();
+      expect(getComputedStyle(document.documentElement).minWidth).toBe('0');
+      expect(getComputedStyle(document.body).minWidth).toBe('0');
+      expect(getComputedStyle(appFrame!).minWidth).toBe('0');
+      expect(getComputedStyle(appContent!).minWidth).toBe('0');
+      expect(getComputedStyle(appContent!).overscrollBehaviorX).toBe('none');
+      expect(getComputedStyle(appContent!).overflowY).toBe('auto');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
 });

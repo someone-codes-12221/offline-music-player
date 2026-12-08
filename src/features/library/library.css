@@ -332,3 +332,36 @@
   .library-tab::after,
   .library-scan-panel__progress span { transition: none; }
 }
+
+
+/* Keep track, collection and source-management grids shrinkable on compact phones. */
+.library-page,
+.library-panel,
+.library-toolbar,
+.library-toolbar__actions,
+.library-track-list,
+.library-track,
+.library-collection-grid,
+.library-collection,
+.library-source-panel,
+.library-folder-row,
+.library-scan-panel {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.library-toolbar__actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.library-quiet-action,
+.library-folder-row button,
+.library-excluded-list button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.library-panel__topline > * {
+  min-width: 0;
+}
