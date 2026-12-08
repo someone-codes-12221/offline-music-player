@@ -214,6 +214,44 @@ describe('NowPlayingScreen', () => {
     }
   });
 
+
+  it('renders a neutral empty timeline and disables seeking when duration is unavailable', () => {
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, status: 'loading', positionMs: 88_000, durationMs: 0 },
+      currentTrack: track,
+      queueTracks: [track],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+    render(<NowPlayingScreen />);
+    const slider = screen.getByRole('slider', { name: 'Track position' });
+    expect(slider).toBeDisabled();
+    expect(slider).toHaveValue('0');
+    expect(screen.getAllByText('--:--')).toHaveLength(2);
+    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })).toHaveAttribute('aria-valuenow', '0');
+  });
+
+  it('clears the visible timeline when playback state belongs to a different track', () => {
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, currentTrackId: 'previous-track', positionMs: 91_000, durationMs: 200_000 },
+      currentTrack: track,
+      queueTracks: [track],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+    render(<NowPlayingScreen />);
+    expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('0');
+    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })).toHaveAttribute('aria-valuenow', '0');
+  });
+
   it('does not render when the screen is closed or no track is current', () => {
     mockedUsePlayback.mockReturnValue({
       service: service as unknown as ReturnType<typeof usePlayback>['service'],
