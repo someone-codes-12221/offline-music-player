@@ -95,9 +95,10 @@ describe('local IndexedDB library', () => {
     expect(migrated.objectStoreNames.contains('history')).toBe(true);
     expect(migrated.objectStoreNames.contains('resume')).toBe(true);
     expect(migrated.objectStoreNames.contains('playbackOptions')).toBe(true);
-    expect(migrated.objectStoreNames.contains('experienceSettings')).toBe(false);
-    expect(migrated.objectStoreNames.contains('experiencePresets')).toBe(false);
-    expect(migrated.objectStoreNames.contains('lyrics')).toBe(false);
+    const migratedNative = migrated as unknown as IDBDatabase;
+    expect(migratedNative.objectStoreNames.contains('experienceSettings')).toBe(false);
+    expect(migratedNative.objectStoreNames.contains('experiencePresets')).toBe(false);
+    expect(migratedNative.objectStoreNames.contains('lyrics')).toBe(false);
   });
 
 
