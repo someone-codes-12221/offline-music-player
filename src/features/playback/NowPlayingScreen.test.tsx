@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
@@ -14,12 +14,26 @@ const track = {
   title: 'A Quiet Signal',
   artist: 'North Window',
   album: 'Night Studies',
+  albumId: 'night-studies',
+  albumArtist: 'North Window',
+  trackNumber: 1,
   artistIds: [],
   isFavourite: false,
   fingerprint: 'now-track-fingerprint',
   fileName: 'now-track.mp3',
   format: 'mp3',
   fileSize: 1024,
+  durationMs: 180_000,
+} as LibraryTrack;
+const secondTrack = {
+  ...track,
+  id: 'second-track',
+  uri: 'local-library://second-track',
+  title: 'Last Light',
+  trackNumber: 2,
+  fingerprint: 'second-track-fingerprint',
+  fileName: 'second-track.mp3',
+  durationMs: 205_000,
 } as LibraryTrack;
 
 const state: PlaybackState = {
@@ -53,6 +67,7 @@ const service = {
   skipToNext: vi.fn(),
   skipToPrevious: vi.fn(),
   setLibraryTracks: vi.fn(),
+  playContext: vi.fn(),
   updateOptions: vi.fn(),
   startSleepTimer: vi.fn(),
   cancelSleepTimer: vi.fn(),
@@ -62,20 +77,22 @@ const service = {
   reorderUpcoming: vi.fn(),
 };
 
+const options = {
+  id: 'playback-options' as const,
+  resumePositionEnabled: true,
+  crossfadeEnabled: false,
+  crossfadeDurationSeconds: 4,
+  gaplessEnabled: false,
+};
+
 beforeEach(() => {
-  closeNowPlaying.mockClear();
+  vi.clearAllMocks();
   mockedUsePlayback.mockReturnValue({
     service: service as unknown as ReturnType<typeof usePlayback>['service'],
     state,
     currentTrack: track,
     queueTracks: [track],
-    options: {
-      id: 'playback-options',
-      resumePositionEnabled: true,
-      crossfadeEnabled: false,
-      crossfadeDurationSeconds: 4,
-      gaplessEnabled: false,
-    },
+    options,
     nowPlayingOpen: true,
     openNowPlaying: vi.fn(),
     closeNowPlaying,
@@ -84,17 +101,19 @@ beforeEach(() => {
 });
 
 describe('NowPlayingScreen', () => {
-  it('shows the actual current track and playback controls', () => {
+  it('shows the expanded player with real track details, curved progress and transport controls', () => {
     render(<NowPlayingScreen />);
+
     expect(screen.getByRole('dialog', { name: 'Now playing' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'A Quiet Signal' })).toBeInTheDocument();
     expect(screen.getByText('North Window')).toBeInTheDocument();
     expect(screen.getByText('Night Studies')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })).toHaveAttribute('aria-valuenow', '6.666666666666667');
+    expect(screen.getByRole('slider', { name: 'Track position' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Previous track' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next track' })).toBeInTheDocument();
   });
-
 
   it('keeps advanced settings out of the main player until requested', () => {
     render(<NowPlayingScreen />);
@@ -110,22 +129,57 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByLabelText('Remember position for each track')).toBeInTheDocument();
   });
 
+  it('shows the album artwork and ordered track list, then starts a selected row with that album queue', async () => {
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, queueTrackIds: [track.id, secondTrack.id] },
+      currentTrack: track,
+      queueTracks: [track, secondTrack],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+
+    render(<NowPlayingScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Album' }));
+
+    expect(screen.getByRole('region', { name: 'Album and track list' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Night Studies' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Track list' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play A Quiet Signal' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play Last Light' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play Last Light' }));
+    await waitFor(() => expect(service.playContext).toHaveBeenCalledWith([track, secondTrack], secondTrack.id));
+  });
+
+  it('keeps seek, previous/next, shuffle and repeat connected to the shared playback service', () => {
+    render(<NowPlayingScreen />);
+
+    fireEvent.change(screen.getByRole('slider', { name: 'Track position' }), { target: { value: '33000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Previous track' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next track' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shuffle off' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Repeat off' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+
+    expect(service.seek).toHaveBeenCalledWith(33000);
+    expect(service.skipToPrevious).toHaveBeenCalledOnce();
+    expect(service.skipToNext).toHaveBeenCalledOnce();
+    expect(service.setShuffleMode).toHaveBeenCalledWith('normal');
+    expect(service.setRepeatMode).toHaveBeenCalledWith('all');
+    expect(service.play).toHaveBeenCalledOnce();
+  });
+
   it('opens a separate queue panel with the current track and upcoming list', () => {
     mockedUsePlayback.mockReturnValue({
       service: service as unknown as ReturnType<typeof usePlayback>['service'],
-      state: { ...state, queueTrackIds: [track.id, 'upcoming-track'] },
+      state: { ...state, queueTrackIds: [track.id, secondTrack.id] },
       currentTrack: track,
-      queueTracks: [
-        track,
-        { ...track, id: 'upcoming-track', title: 'Next in line' },
-      ],
-      options: {
-        id: 'playback-options',
-        resumePositionEnabled: true,
-        crossfadeEnabled: false,
-        crossfadeDurationSeconds: 4,
-        gaplessEnabled: false,
-      },
+      queueTracks: [track, secondTrack],
+      options,
       nowPlayingOpen: true,
       openNowPlaying: vi.fn(),
       closeNowPlaying,
@@ -137,7 +191,27 @@ describe('NowPlayingScreen', () => {
 
     expect(screen.getByRole('region', { name: 'Playback queue' })).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Playback queue' })).getByText('NOW PLAYING')).toBeInTheDocument();
-    expect(screen.getByText('Next in line')).toBeInTheDocument();
+    expect(screen.getByText('Last Light')).toBeInTheDocument();
+  });
+
+  it('keeps both player views and essential transport controls available at a narrow phone width', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+    try {
+      render(<NowPlayingScreen />);
+      expect(screen.getByRole('group', { name: 'Player view' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Open queue' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Album' }));
+      expect(screen.getByRole('region', { name: 'Album and track list' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Playing' }));
+      expect(screen.getByRole('region', { name: 'Expanded now playing' })).toBeInTheDocument();
+      expect(screen.getByRole('slider', { name: 'Track position' })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
   });
 
   it('does not render when the screen is closed or no track is current', () => {
@@ -146,13 +220,7 @@ describe('NowPlayingScreen', () => {
       state,
       currentTrack: null,
       queueTracks: [],
-      options: {
-        id: 'playback-options',
-        resumePositionEnabled: true,
-        crossfadeEnabled: false,
-        crossfadeDurationSeconds: 4,
-        gaplessEnabled: false,
-      },
+      options,
       nowPlayingOpen: false,
       openNowPlaying: vi.fn(),
       closeNowPlaying,

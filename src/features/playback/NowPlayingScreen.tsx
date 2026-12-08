@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
-  ArrowDown, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
+  ArrowDown, AudioLines, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
   Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
   Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
-import { getArtwork, setTrackFavourite } from '../../services/library/database';
+import { getArtwork, loadLibrarySnapshot, setTrackFavourite } from '../../services/library/database';
 import { usePlayback } from './PlaybackContext';
 import type { LibraryTrack } from '../../types/library';
 import type { RepeatMode, ShuffleMode } from '../../types/music';
+
+type PlayerView = 'album' | 'playing';
 
 function formatTime(valueMs: number): string {
   const seconds = Math.max(0, Math.floor((Number.isFinite(valueMs) ? valueMs : 0) / 1000));
@@ -23,10 +25,19 @@ function cycleRepeat(mode: RepeatMode): RepeatMode {
   return mode === 'off' ? 'all' : mode === 'all' ? 'one' : 'off';
 }
 
+function orderAlbumTracks(tracks: LibraryTrack[]): LibraryTrack[] {
+  return [...tracks].sort((a, b) =>
+    (a.discNumber ?? 1) - (b.discNumber ?? 1) ||
+    (a.trackNumber ?? Number.MAX_SAFE_INTEGER) - (b.trackNumber ?? Number.MAX_SAFE_INTEGER) ||
+    a.title.localeCompare(b.title),
+  );
+}
+
 export function NowPlayingScreen() {
   const {
     service, state, currentTrack, queueTracks, options, nowPlayingOpen, closeNowPlaying,
   } = usePlayback();
+  const [view, setView] = useState<PlayerView>('playing');
   const [showQueue, setShowQueue] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
@@ -35,6 +46,7 @@ export function NowPlayingScreen() {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [artworkPalettes, setArtworkPalettes] = useState<Record<string, string>>({});
   const [favouriteOverrides, setFavouriteOverrides] = useState<Record<string, boolean>>({});
+  const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([]);
   const palette = currentTrack
     ? artworkPalettes[currentTrack.id] ?? 'rgba(126, 143, 129, 0.20)'
     : 'rgba(126, 143, 129, 0.20)';
@@ -94,6 +106,17 @@ export function NowPlayingScreen() {
     };
   }, [activeTrackId, activeArtworkId]);
 
+  useEffect(() => {
+    if (!nowPlayingOpen) return;
+    let active = true;
+    void loadLibrarySnapshot().then((snapshot) => {
+      if (active) setLibraryTracks(snapshot.tracks);
+    }).catch(() => {
+      if (active) setLibraryTracks([]);
+    });
+    return () => { active = false; };
+  }, [nowPlayingOpen]);
+
   const queueIndex = state.currentTrackId ? state.queueTrackIds.indexOf(state.currentTrackId) : -1;
   const upcomingIds = useMemo(
     () => queueIndex >= 0 ? state.queueTrackIds.slice(queueIndex + 1) : state.queueTrackIds,
@@ -103,9 +126,29 @@ export function NowPlayingScreen() {
     .map((id) => queueTracks.find((track) => track.id === id))
     .filter((track): track is LibraryTrack => Boolean(track));
 
+  const albumTracks = useMemo(() => {
+    if (!currentTrack) return [];
+    const source = libraryTracks.length ? libraryTracks : queueTracks;
+    const matching = currentTrack.albumId
+      ? source.filter((track) => track.albumId === currentTrack.albumId)
+      : source.filter((track) =>
+          track.album === currentTrack.album &&
+          (track.albumArtist || track.artist) === (currentTrack.albumArtist || currentTrack.artist),
+        );
+    const available = matching.length ? matching : queueTracks.filter((track) => track.id === currentTrack.id);
+    return orderAlbumTracks(available);
+  }, [currentTrack, libraryTracks, queueTracks]);
+
+  const progress = state.durationMs > 0
+    ? Math.min(100, Math.max(0, (state.positionMs / state.durationMs) * 100))
+    : 0;
+
   if (!nowPlayingOpen || !currentTrack) return null;
 
   const style = { '--player-artwork-glow': palette } as CSSProperties;
+  const albumName = currentTrack.album || 'Unknown Album';
+  const albumArtist = currentTrack.albumArtist || currentTrack.artist || 'Unknown Artist';
+
   const toggleFavourite = async () => {
     const next = !favourite;
     setFavouriteOverrides((previous) => ({ ...previous, [currentTrack.id]: next }));
@@ -133,6 +176,11 @@ export function NowPlayingScreen() {
     setShowSleep(false);
     setShowQueue((value) => !value);
   };
+  const playAlbumTrack = (track: LibraryTrack) => {
+    setShowQueue(false);
+    setShowAdvanced(false);
+    void service.playContext(albumTracks, track.id);
+  };
 
   return (
     <div className="now-playing-overlay" role="presentation">
@@ -147,7 +195,24 @@ export function NowPlayingScreen() {
           >
             <ArrowDown size={21} />
           </button>
-          <span className="now-playing-header__label">NOW PLAYING</span>
+          <div className="np-view-switch" role="group" aria-label="Player view">
+            <button
+              type="button"
+              aria-pressed={view === 'album'}
+              className={view === 'album' ? 'is-active' : ''}
+              onClick={() => { setView('album'); setShowAdvanced(false); setShowQueue(false); }}
+            >
+              Album
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === 'playing'}
+              className={view === 'playing' ? 'is-active' : ''}
+              onClick={() => { setView('playing'); setShowAdvanced(false); setShowQueue(false); }}
+            >
+              Playing
+            </button>
+          </div>
           <button
             type="button"
             className="now-playing-header__queue"
@@ -162,127 +227,220 @@ export function NowPlayingScreen() {
           </button>
         </header>
 
-        <div className="now-playing-content">
+        <div className={'now-playing-content' + (view === 'album' ? ' now-playing-content--album' : ' now-playing-content--playing')}>
           {state.error ? <div className="playback-error" role="alert">{state.error}</div> : null}
 
-          <div className="now-playing-artwork-wrap">
-            <Artwork
-              artworkId={currentTrack.artworkId}
-              alt={currentTrack.title + ' album artwork'}
-              className="now-playing-artwork"
-            />
-            {state.isBuffering || state.status === 'loading'
-              ? <span className="now-playing-buffering">LOADING</span>
-              : null}
-          </div>
+          {view === 'album' ? (
+            <section className="np-album-view" aria-label="Album and track list">
+              <div className="np-album-hero">
+                <Artwork
+                  artworkId={currentTrack.artworkId}
+                  alt={albumName + ' album artwork'}
+                  className="np-album-artwork"
+                />
+                <div className="np-album-hero__shade" aria-hidden="true" />
+                <div className="np-album-hero__copy">
+                  <span>ALBUM</span>
+                  <h1>{albumName}</h1>
+                  <p>{albumArtist}</p>
+                  <small>{currentTrack.year ? currentTrack.year + ' · ' : ''}{albumTracks.length} {albumTracks.length === 1 ? 'track' : 'tracks'}</small>
+                </div>
+              </div>
 
-          <div className="now-playing-track">
-            <div className="now-playing-track__copy">
-              <h1 title={currentTrack.title}>{currentTrack.title}</h1>
-              <p>{currentTrack.artist || 'Unknown Artist'}</p>
-              <span>{currentTrack.album || 'Unknown Album'}</span>
-            </div>
-            <button
-              type="button"
-              className={'playback-icon-button playback-favourite' + (favourite ? ' is-active' : '')}
-              aria-label={favourite ? 'Remove from favourites' : 'Add to favourites'}
-              onClick={() => void toggleFavourite()}
-            >
-              <Heart size={22} fill={favourite ? 'currentColor' : 'none'} />
-            </button>
-          </div>
+              <div className="np-tracklist-heading">
+                <div><span className="eyebrow">YOUR COLLECTION</span><h2>Track list</h2></div>
+                <span>{albumTracks.length} tracks</span>
+              </div>
+              <div className="np-tracklist" aria-label="Album tracks">
+                {albumTracks.map((track, index) => {
+                  const isCurrent = track.id === currentTrack.id;
+                  return (
+                    <button
+                      type="button"
+                      className={'np-track-row' + (isCurrent ? ' is-current' : '')}
+                      key={track.id}
+                      aria-label={'Play ' + track.title}
+                      aria-current={isCurrent ? 'true' : undefined}
+                      onClick={() => playAlbumTrack(track)}
+                    >
+                      <span className="np-track-row__number">
+                        {isCurrent && state.status === 'playing' ? <AudioLines size={15} /> : String(track.trackNumber ?? index + 1).padStart(2, '0')}
+                      </span>
+                      <span className="np-track-row__copy">
+                        <strong>{track.title}</strong>
+                        <small>{track.artist || albumArtist}</small>
+                      </span>
+                      <span className="np-track-row__duration">{formatTime(track.durationMs ?? 0)}</span>
+                    </button>
+                  );
+                })}
+                {!albumTracks.length ? <p className="playback-queue-empty">No tracks from this album are available in the local library.</p> : null}
+              </div>
 
-          <div className="now-playing-timeline">
-            <input
-              type="range"
-              min="0"
-              max={Math.max(state.durationMs, 1)}
-              step="250"
-              value={Math.min(state.positionMs, state.durationMs)}
-              aria-label="Track position"
-              aria-valuetext={formatTime(state.positionMs) + ' of ' + formatTime(state.durationMs)}
-              disabled={state.durationMs <= 0 || state.status === 'loading'}
-              onChange={(event) => void service.seek(Number(event.target.value))}
-            />
-            <div>
-              <span>{formatTime(state.positionMs)}</span>
-              <span>{formatTime(state.durationMs)}</span>
-            </div>
-          </div>
+              <div className="np-album-controls" aria-label="Compact playback controls">
+                <button
+                  type="button"
+                  className={'playback-mode-button' + (state.shuffleMode !== 'off' ? ' is-active' : '')}
+                  aria-label={'Shuffle ' + state.shuffleMode}
+                  onClick={() => void service.setShuffleMode(cycleShuffle(state.shuffleMode))}
+                >
+                  <Shuffle size={18} />
+                  <small>{state.shuffleMode === 'smart' ? 'SMART' : state.shuffleMode === 'normal' ? 'ON' : 'OFF'}</small>
+                </button>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => void service.skipToPrevious()}>
+                  <SkipBack size={22} fill="currentColor" />
+                </button>
+                <button
+                  type="button"
+                  className="playback-main-control np-album-controls__play"
+                  aria-label={state.status === 'playing' ? 'Pause' : 'Play'}
+                  onClick={() => void (state.status === 'playing' ? service.pause() : service.play())}
+                >
+                  {state.status === 'playing' ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}
+                </button>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Next track" onClick={() => void service.skipToNext()}>
+                  <SkipForward size={22} fill="currentColor" />
+                </button>
+                <button
+                  type="button"
+                  className={'playback-mode-button' + (state.repeatMode !== 'off' ? ' is-active' : '')}
+                  aria-label={'Repeat ' + state.repeatMode}
+                  onClick={() => service.setRepeatMode(cycleRepeat(state.repeatMode))}
+                >
+                  <Repeat size={18} />
+                  <small>{state.repeatMode === 'one' ? '1' : state.repeatMode === 'all' ? 'ALL' : 'OFF'}</small>
+                </button>
+              </div>
+              <div className="np-album-footer-actions">
+                <button type="button" onClick={() => void toggleFavourite()} className={favourite ? 'is-active' : ''}>
+                  <Heart size={16} fill={favourite ? 'currentColor' : 'none'} /> {favourite ? 'Saved album track' : 'Favourite current track'}
+                </button>
+                <button type="button" onClick={toggleAdvanced} aria-expanded={showAdvanced}>
+                  <SlidersHorizontal size={15} /> More controls
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section className="np-playing-view" aria-label="Expanded now playing">
+              <div className="np-playing-artwork-wrap">
+                <Artwork
+                  artworkId={currentTrack.artworkId}
+                  alt={currentTrack.title + ' album artwork'}
+                  className="np-playing-artwork"
+                />
+                <div className="np-playing-artwork__shade" aria-hidden="true" />
+                <svg className="np-playing-progress" viewBox="0 0 360 270" preserveAspectRatio="none" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                  <path className="np-playing-progress__track" d="M 18 22 V 150 Q 180 246 342 150 V 22" />
+                  <path
+                    className="np-playing-progress__value"
+                    d="M 18 22 V 150 Q 180 246 342 150 V 22"
+                    pathLength="100"
+                    strokeDasharray="100"
+                    strokeDashoffset={100 - progress}
+                  />
+                </svg>
+                <div className="np-playing-artwork__time" aria-label={formatTime(state.positionMs) + ' elapsed'}>
+                  <span>{formatTime(state.positionMs)}</span>
+                  <i />
+                  <span>{formatTime(state.durationMs)}</span>
+                </div>
+                {state.isBuffering || state.status === 'loading'
+                  ? <span className="now-playing-buffering">LOADING</span>
+                  : null}
+              </div>
 
-          <div className="now-playing-controls">
-            <button
-              type="button"
-              className={'playback-mode-button' + (state.shuffleMode !== 'off' ? ' is-active' : '')}
-              aria-label={'Shuffle ' + state.shuffleMode}
-              title={'Shuffle ' + state.shuffleMode}
-              onClick={() => void service.setShuffleMode(cycleShuffle(state.shuffleMode))}
-            >
-              <Shuffle size={19} />
-              <small>{state.shuffleMode === 'smart' ? 'SMART' : state.shuffleMode === 'normal' ? 'ON' : 'OFF'}</small>
-            </button>
-            <button
-              type="button"
-              className="playback-icon-button playback-skip"
-              aria-label="Previous track"
-              onClick={() => void service.skipToPrevious()}
-            >
-              <SkipBack size={24} fill="currentColor" />
-            </button>
-            <button
-              type="button"
-              className="playback-main-control"
-              aria-label={state.status === 'playing' ? 'Pause' : 'Play'}
-              onClick={() => void (state.status === 'playing' ? service.pause() : service.play())}
-            >
-              {state.status === 'playing'
-                ? <Pause size={25} fill="currentColor" />
-                : <Play size={25} fill="currentColor" />}
-            </button>
-            <button
-              type="button"
-              className="playback-icon-button playback-skip"
-              aria-label="Next track"
-              onClick={() => void service.skipToNext()}
-            >
-              <SkipForward size={24} fill="currentColor" />
-            </button>
-            <button
-              type="button"
-              className={'playback-mode-button' + (state.repeatMode !== 'off' ? ' is-active' : '')}
-              aria-label={'Repeat ' + state.repeatMode}
-              title={'Repeat ' + state.repeatMode}
-              onClick={() => service.setRepeatMode(cycleRepeat(state.repeatMode))}
-            >
-              <Repeat size={19} />
-              <small>{state.repeatMode === 'one' ? '1' : state.repeatMode === 'all' ? 'ALL' : 'OFF'}</small>
-            </button>
-          </div>
+              <div className="np-playing-track">
+                <div className="np-playing-track__copy">
+                  <h1 title={currentTrack.title}>{currentTrack.title}</h1>
+                  <p>{currentTrack.artist || 'Unknown Artist'}</p>
+                  <span>{albumName}</span>
+                </div>
+                <button
+                  type="button"
+                  className={'playback-icon-button playback-favourite' + (favourite ? ' is-active' : '')}
+                  aria-label={favourite ? 'Remove from favourites' : 'Add to favourites'}
+                  onClick={() => void toggleFavourite()}
+                >
+                  <Heart size={22} fill={favourite ? 'currentColor' : 'none'} />
+                </button>
+              </div>
 
-          <div className="now-playing-utility-actions">
-            <button
-              type="button"
-              className={showAdvanced ? 'is-active' : ''}
-              onClick={toggleAdvanced}
-              aria-expanded={showAdvanced}
-              aria-controls="now-playing-advanced"
-            >
-              <SlidersHorizontal size={16} />
-              <span>More controls</span>
-              {state.sleepTimerMode !== 'off' ? <small>{timerLabel}</small> : null}
-            </button>
-            <button
-              type="button"
-              className={showQueue ? 'is-active' : ''}
-              onClick={toggleQueue}
-              aria-expanded={showQueue}
-              aria-controls="now-playing-queue"
-            >
-              <ListMusic size={16} />
-              <span>Queue</span>
-              <small>{upcoming.length}</small>
-            </button>
-          </div>
+              <div className="np-playing-timeline">
+                <input
+                  type="range"
+                  min="0"
+                  max={Math.max(state.durationMs, 1)}
+                  step="250"
+                  value={Math.min(state.positionMs, state.durationMs)}
+                  aria-label="Track position"
+                  aria-valuetext={formatTime(state.positionMs) + ' of ' + formatTime(state.durationMs)}
+                  disabled={state.durationMs <= 0 || state.status === 'loading'}
+                  onChange={(event) => void service.seek(Number(event.target.value))}
+                />
+                <div><span>{formatTime(state.positionMs)}</span><span>{formatTime(state.durationMs)}</span></div>
+              </div>
+
+              <div className="np-playing-controls">
+                <button
+                  type="button"
+                  className={'playback-mode-button' + (state.shuffleMode !== 'off' ? ' is-active' : '')}
+                  aria-label={'Shuffle ' + state.shuffleMode}
+                  title={'Shuffle ' + state.shuffleMode}
+                  onClick={() => void service.setShuffleMode(cycleShuffle(state.shuffleMode))}
+                >
+                  <Shuffle size={19} />
+                  <small>{state.shuffleMode === 'smart' ? 'SMART' : state.shuffleMode === 'normal' ? 'ON' : 'OFF'}</small>
+                </button>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => void service.skipToPrevious()}>
+                  <SkipBack size={24} fill="currentColor" />
+                </button>
+                <button
+                  type="button"
+                  className="playback-main-control"
+                  aria-label={state.status === 'playing' ? 'Pause' : 'Play'}
+                  onClick={() => void (state.status === 'playing' ? service.pause() : service.play())}
+                >
+                  {state.status === 'playing' ? <Pause size={25} fill="currentColor" /> : <Play size={25} fill="currentColor" />}
+                </button>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Next track" onClick={() => void service.skipToNext()}>
+                  <SkipForward size={24} fill="currentColor" />
+                </button>
+                <button
+                  type="button"
+                  className={'playback-mode-button' + (state.repeatMode !== 'off' ? ' is-active' : '')}
+                  aria-label={'Repeat ' + state.repeatMode}
+                  title={'Repeat ' + state.repeatMode}
+                  onClick={() => service.setRepeatMode(cycleRepeat(state.repeatMode))}
+                >
+                  <Repeat size={19} />
+                  <small>{state.repeatMode === 'one' ? '1' : state.repeatMode === 'all' ? 'ALL' : 'OFF'}</small>
+                </button>
+              </div>
+
+              <div className="now-playing-utility-actions">
+                <button
+                  type="button"
+                  className={showAdvanced ? 'is-active' : ''}
+                  onClick={toggleAdvanced}
+                  aria-expanded={showAdvanced}
+                  aria-controls="now-playing-advanced"
+                >
+                  <SlidersHorizontal size={16} />
+                  <span>More controls</span>
+                  {state.sleepTimerMode !== 'off' ? <small>{timerLabel}</small> : null}
+                </button>
+                <button
+                  type="button"
+                  className="np-favourite-inline"
+                  onClick={() => void toggleFavourite()}
+                  aria-label={favourite ? 'Remove from favourites' : 'Add to favourites'}
+                >
+                  <Heart size={16} fill={favourite ? 'currentColor' : 'none'} />
+                  <span>{favourite ? 'Saved' : 'Favourite'}</span>
+                </button>
+              </div>
+            </section>
+          )}
 
           {showAdvanced ? (
             <section className="playback-secondary-panel" id="now-playing-advanced" aria-label="More playback controls">
