@@ -349,6 +349,28 @@ describe('WebPlaybackService', () => {
     expect(audio.play).toHaveBeenCalledTimes(2);
   });
 
+  it('allows Play to retry while the automatic play request is still pending', async () => {
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    let resolveFirstPlay: (() => void) | undefined;
+    vi.mocked(audio.play).mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveFirstPlay = resolve; }),
+    );
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+
+    const automaticStart = service.playContext([firstTrack], firstTrack.id);
+    await waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1));
+
+    await service.play();
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(service.getState().status).toBe('playing');
+
+    resolveFirstPlay?.();
+    await automaticStart;
+    expect(service.getState().status).toBe('playing');
+  });
+
   it('flushes measured listening time on pause without counting resume as a new play', async () => {
     await saveTrack(firstTrack);
     const audio = createAudio();
