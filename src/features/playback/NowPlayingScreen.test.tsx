@@ -144,7 +144,7 @@ describe('NowPlayingScreen', () => {
       playContext: vi.fn(),
     });
 
-    render(<NowPlayingScreen />);
+    render(<MemoryRouter><NowPlayingScreen /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Open queue' }));
 
     expect(screen.getByRole('region', { name: 'Playback queue' })).toBeInTheDocument();
@@ -170,7 +170,7 @@ describe('NowPlayingScreen', () => {
       closeNowPlaying,
       playContext: vi.fn(),
     });
-    const { container } = render(<NowPlayingScreen />);
+    const { container } = render(<MemoryRouter><NowPlayingScreen /></MemoryRouter>);
     expect(container.firstChild).toBeNull();
   });
 });
