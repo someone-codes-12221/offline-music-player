@@ -791,11 +791,9 @@ export class WebPlaybackService implements PlaybackService {
       return;
     }
     if (this.state.repeatMode === 'one' && endedTrackId) {
-      void this.persistHistory(true, true).then(() => {
-        if (this.state.currentTrackId !== endedTrackId || this.loadGeneration !== generation) return;
-        this.audio.currentTime = 0;
-        return this.audio.play().catch((error) => this.update({ status: 'error', error: audioErrorMessage(error) }));
-      });
+      void this.persistHistory(true, true);
+      this.audio.currentTime = 0;
+      void this.audio.play().catch((error) => this.update({ status: 'error', error: audioErrorMessage(error) }));
       return;
     }
     void this.persistHistory(true, true).then(() => {
