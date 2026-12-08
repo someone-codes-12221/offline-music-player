@@ -67,3 +67,14 @@ The web engine does not advertise crossfade or guaranteed gapless playback. A br
 The app does not upload music, use a streaming service, or copy handle-backed audio into application storage during playback. Phase 2 fallback imports remain Blob snapshots already stored locally by the library importer. Browser storage can be cleared or evicted, and file permission may expire. When a source is unavailable, the player reports the issue and asks for the appropriate file or folder to be selected again.
 
 Browser playback does not imply guaranteed lock-screen controls, notification controls, headset/Bluetooth integration, phone-call interruption handling or uninterrupted background playback on Android. Those remain native integration work.
+
+## Phase 4 — Visualizer and lyrics experience
+
+The player adds two dedicated, locally persisted experiences without replacing the existing playback service:
+
+- Visualizer Studio offers seven real-time presentation modes. When supported, a single Web Audio analyser reads the current shared audio element; normal sound output remains connected through the analyser to the AudioContext destination. If analysis is unavailable, the experience reports that state rather than simulating music data.
+- Visualizer settings include palettes, artwork-derived colours, custom colours, monochrome, density, count, spacing, intensity, scale, position and backgrounds. Built-in looks are actual configurations; user presets stay in IndexedDB.
+- Animated Lyrics supports text exposed by local audio metadata, imported LRC and user-provided plain text. Lyrics are explicitly associated with a local track; timestamped lines follow the playback clock, while plain text is not called synchronised.
+- Six lyric treatments, manual/random style selection, style locking, typography controls and locally saved presets are provided.
+- Audio-reactive animation is optional and respects reduced-motion and hidden-page behaviour. Actual Android device performance remains a verification task.
+
