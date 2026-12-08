@@ -316,7 +316,7 @@ export class WebPlaybackService implements PlaybackService {
       this.audio.currentTime = seconds;
       this.update({ positionMs: seconds * 1000 });
       this.lastHistoryPosition = seconds;
-      this.persistResumePosition();
+      void this.persistResumePosition();
     } catch {
       this.update({ error: 'This track is not ready to seek yet.' });
     }
@@ -715,13 +715,18 @@ export class WebPlaybackService implements PlaybackService {
     }
     if (this.options.resumePositionEnabled && Date.now() - this.lastResumeWrite > 10_000) {
       this.lastResumeWrite = Date.now();
-      this.persistResumePosition();
+      void this.persistResumePosition();
     }
   };
 
   private persistResumePosition(): Promise<void> {
     const id = this.state.currentTrackId;
-    if (!id || !this.options.resumePositionEnabled) return Promise.resolve();
+    if (
+      !id ||
+      !this.options.resumePositionEnabled ||
+      this.loadedTrackId !== id ||
+      !this.audio.src
+    ) return Promise.resolve();
     const position = this.audio.currentTime * 1000;
     if (!Number.isFinite(position) || position < 0) return Promise.resolve();
     return saveTrackResumePosition(id, position).catch(() => undefined);
