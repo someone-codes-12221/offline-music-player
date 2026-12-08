@@ -205,6 +205,17 @@ export class WebPlaybackService implements PlaybackService {
     const context = this.audioContext;
     const analyser = this.audioAnalyser;
     if (!context || !analyser) return null;
+
+    // The browser may suspend an existing context after backgrounding the tab.
+    // This method is only called from an explicit user action, so it is a safe
+    // point to request a resume without creating another source node.
+    if (context.state === 'suspended') {
+      try {
+        await context.resume();
+      } catch {
+        return null;
+      }
+    }
     return context.state === 'running' ? analyser : null;
   }
 
