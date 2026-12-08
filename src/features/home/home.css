@@ -287,3 +287,60 @@
   .recent-card,
   .track-row { animation: none; }
 }
+
+
+/* Responsive bounds for Home lists. The carousel remains the only intentional
+   horizontal scroller; all other Home content must shrink to the page width. */
+.home-page {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.home-page > section,
+.home-section,
+.library-overview,
+.track-list,
+.track-row,
+.track-row__details {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.recent-carousel {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+
+.recent-card {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.track-row__details {
+  flex: 1 1 0%;
+}
+
+.track-row__details h3,
+.track-row__details p {
+  min-width: 0;
+}
+
+.track-row__date {
+  min-width: 0;
+  max-width: 76px;
+  flex: 0 1 76px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 359px) {
+  .track-row__date {
+    max-width: 68px;
+    font-size: 8px;
+  }
+
+  .track-row__plays {
+    min-width: 32px;
+  }
+}
