@@ -185,9 +185,12 @@ export class WebPlaybackService implements PlaybackService {
       }
     }
 
+    const context = this.audioContext;
+    const analyser = this.audioAnalyser;
+    if (!context || !analyser) return null;
     try {
-      if (this.audioContext.state === 'suspended') await this.audioContext.resume();
-      return this.audioContext.state === 'running' ? this.audioAnalyser : null;
+      if (context.state === 'suspended') await context.resume();
+      return context.state === 'running' ? analyser : null;
     } catch {
       return null;
     }
