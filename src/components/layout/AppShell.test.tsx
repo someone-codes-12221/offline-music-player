@@ -92,10 +92,10 @@ describe('AppShell mini-player dock', () => {
 
       expect(appContent).not.toBeNull();
       expect(appFrame).not.toBeNull();
-      expect(getComputedStyle(document.documentElement).minWidth).toBe('0px');
-      expect(getComputedStyle(document.body).minWidth).toBe('0px');
-      expect(getComputedStyle(appFrame!).minWidth).toBe('0px');
-      expect(getComputedStyle(appContent!).minWidth).toBe('0px');
+      expect(getComputedStyle(document.documentElement).minWidth).toBe('0');
+      expect(getComputedStyle(document.body).minWidth).toBe('0');
+      expect(getComputedStyle(appFrame!).minWidth).toBe('0');
+      expect(getComputedStyle(appContent!).minWidth).toBe('0');
       expect(getComputedStyle(appContent!).overscrollBehaviorX).toBe('none');
       expect(getComputedStyle(appContent!).overflowY).toBe('auto');
     } finally {
