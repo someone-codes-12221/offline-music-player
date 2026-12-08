@@ -285,7 +285,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
   border-radius: 16px;
   pointer-events: none;
   will-change: transform;
-  transition: transform 520ms cubic-bezier(.22, .88, .24, 1);
+  transition: transform 420ms cubic-bezier(.22, .88, .24, 1);
 }
 
 .bottom-navigation__indicator::before,
