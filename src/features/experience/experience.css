@@ -271,6 +271,11 @@
   color: #e5b18c;
   font-size: 9px;
 }
+.visualizer-stage--transparent { background: transparent; border-color: transparent; }
+.visualizer-stage--soft-gradient {
+  background: radial-gradient(ellipse at 23% 19%, rgb(120 151 139 / 17%), transparent 45%), radial-gradient(ellipse at 85% 88%, rgb(212 161 125 / 14%), transparent 47%), #090b0b;
+}
+.visualizer-stage--artwork { background: #0b1010; }
 .visualizer-stage__empty {
   position: absolute;
   inset: 0;
@@ -339,8 +344,13 @@
   height: auto;
 }
 .visualizer-studio.is-immersive .experience-controls,
-.visualizer-studio.is-immersive .experience-presets,
-.visualizer-studio.is-immersive .visualizer-transport { display: none; }
+.visualizer-studio.is-immersive .experience-presets { display: none; }
+.visualizer-studio.is-immersive .visualizer-transport {
+  display: flex;
+  border-color: rgb(255 255 255 / 10%);
+}
+.visualizer-studio.is-immersive .visualizer-transport__track { color: rgb(240 239 229 / 80%); }
+.visualizer-studio.is-immersive .visualizer-transport button { color: rgb(240 239 229 / 85%); }
 .visualizer-exit {
   position: fixed;
   z-index: 55;
@@ -387,6 +397,11 @@
 }
 .lyrics-background--solid .lyrics-stage { background: #090b0b; }
 .lyrics-background--transparent .lyrics-stage { background: transparent; }
+.lyrics-background--artwork .lyrics-stage {
+  background-image: linear-gradient(180deg, rgb(8 10 10 / 70%), rgb(8 10 10 / 78%)), var(--lyrics-artwork-image, radial-gradient(ellipse at center, rgb(120 151 139 / 18%), transparent 68%));
+  background-position: center;
+  background-size: cover;
+}
 .lyrics-audio-glow {
   position: absolute;
   z-index: -1;
