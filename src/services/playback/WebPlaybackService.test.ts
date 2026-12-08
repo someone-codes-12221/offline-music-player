@@ -10,6 +10,7 @@ import {
   openLibraryDatabase,
   resetDatabaseConnectionForTests,
   saveTrackAndSource,
+  saveTrackResumePosition,
 } from '../library/database';
 import * as libraryDatabase from '../library/database';
 import { WebPlaybackService } from './WebPlaybackService';
@@ -90,9 +91,10 @@ function createAudio(autoMetadata = true): TestAudio {
 
   audio.setMetadata = (nextDuration) => {
     duration = nextDuration;
-    readyState = 1;
+    readyState = 3;
     audio.dispatchEvent(new Event('loadedmetadata'));
     audio.dispatchEvent(new Event('durationchange'));
+    audio.dispatchEvent(new Event('canplay'));
   };
   audio.setPosition = (seconds) => {
     currentTime = seconds;
@@ -162,12 +164,14 @@ describe('WebPlaybackService', () => {
   it('plays, pauses, seeks and advances through the current queue', async () => {
     await saveTrack(firstTrack);
     await saveTrack(secondTrack);
-    service = new WebPlaybackService(createAudio());
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
     await service.initialize();
     await service.playContext([firstTrack, secondTrack], firstTrack.id);
 
     expect(service.getState().status).toBe('playing');
     expect(service.getState().currentTrackId).toBe(firstTrack.id);
+    expect(audio.play).toHaveBeenCalledTimes(1);
 
     await service.seek(15_000);
     expect(service.getState().positionMs).toBe(15_000);
@@ -178,19 +182,27 @@ describe('WebPlaybackService', () => {
     await service.skipToNext();
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
     expect(service.getState().queueTrackIds).toEqual([firstTrack.id, secondTrack.id]);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(service.getState().status).toBe('playing');
   });
 
-  it('supports previous-track navigation through the original album order', async () => {
+  it('supports previous-track navigation and automatically plays each selected track', async () => {
     await saveTrack(firstTrack);
     await saveTrack(secondTrack);
-    service = new WebPlaybackService(createAudio());
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
     await service.initialize();
     await service.playContext([firstTrack, secondTrack], secondTrack.id);
 
     await service.skipToPrevious();
     expect(service.getState().currentTrackId).toBe(firstTrack.id);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(service.getState().status).toBe('playing');
+
     await service.skipToNext();
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
+    expect(audio.play).toHaveBeenCalledTimes(3);
+    expect(service.getState().status).toBe('playing');
   });
 
   it('clears the previous duration and progress until the new track metadata arrives', async () => {
@@ -282,7 +294,7 @@ describe('WebPlaybackService', () => {
     expect(service.getState().error).toMatch(/cannot decode/i);
   });
 
-  it('resets the timeline when a track is selected directly from the queue', async () => {
+  it('resets the timeline and auto-plays a track selected directly from the queue', async () => {
     await saveTrack(firstTrack);
     await saveTrack(secondTrack);
     const audio = createAudio(false);
@@ -291,15 +303,50 @@ describe('WebPlaybackService', () => {
     await service.playContext([firstTrack, secondTrack], firstTrack.id);
     audio.setMetadata(300);
     audio.setPosition(110);
+    const callsBeforeSelection = vi.mocked(audio.play).mock.calls.length;
 
     const switching = service.playQueuedTrack(secondTrack.id);
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
     expect(service.getState().positionMs).toBe(0);
     expect(service.getState().durationMs).toBe(0);
     await switching;
+    expect(audio.play).toHaveBeenCalledTimes(callsBeforeSelection + 1);
     audio.setMetadata(18);
     expect(service.getState().durationMs).toBe(18_000);
     expect(service.getState().positionMs).toBe(0);
+  });
+
+  it('loads saved resume positions during initialization without delaying automatic playback', async () => {
+    await saveTrack(firstTrack);
+    await saveTrackResumePosition(firstTrack.id, 24_000);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+
+    await service.playContext([firstTrack], firstTrack.id);
+
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(service.getState().status).toBe('playing');
+    expect(service.getState().positionMs).toBe(24_000);
+  });
+
+  it('shows a clear Play fallback when the browser blocks automatic playback', async () => {
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    vi.mocked(audio.play).mockRejectedValueOnce(new DOMException('Playback was blocked', 'NotAllowedError'));
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+
+    await service.playContext([firstTrack], firstTrack.id);
+
+    expect(service.getState().status).toBe('paused');
+    expect(service.getState().isBuffering).toBe(false);
+    expect(service.getState().error).toMatch(/blocked by the browser|tap play/i);
+
+    await service.play();
+    expect(service.getState().status).toBe('playing');
+    expect(service.getState().error).toBeNull();
+    expect(audio.play).toHaveBeenCalledTimes(2);
   });
 
   it('flushes measured listening time on pause without counting resume as a new play', async () => {
