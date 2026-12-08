@@ -27,14 +27,6 @@ const firstTrack: LibraryTrack = {
   isFavourite: false,
   durationMs: 120_000,
 };
-const thirdTrack: LibraryTrack = {
-  ...firstTrack,
-  id: 'track-c',
-  uri: 'local-library://track-c',
-  title: 'Third track',
-  fileName: 'third.mp3',
-  fingerprint: 'fingerprint-c',
-};
 const secondTrack: LibraryTrack = {
   ...firstTrack,
   id: 'track-b',
@@ -43,6 +35,15 @@ const secondTrack: LibraryTrack = {
   fileName: 'second.mp3',
   fingerprint: 'fingerprint-b',
 };
+const thirdTrack: LibraryTrack = {
+  ...firstTrack,
+  id: 'track-c',
+  uri: 'local-library://track-c',
+  title: 'Third track',
+  fileName: 'third.mp3',
+  fingerprint: 'fingerprint-c',
+};
+
 let service: WebPlaybackService | undefined;
 let revoke: ReturnType<typeof vi.fn>;
 
@@ -80,6 +81,36 @@ beforeEach(async () => {
     value: vi.fn(() => 'blob:local-audio-test'),
   });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke });
+});
+
+afterEach(async () => {
+  if (service) await service.destroy();
+  service = undefined;
+  await resetDatabaseConnectionForTests();
+  await deleteDB('local-audio-library');
+});
+
+describe('WebPlaybackService', () => {
+  it('plays, pauses, seeks and advances through the current queue', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+
+    expect(service.getState().status).toBe('playing');
+    expect(service.getState().currentTrackId).toBe(firstTrack.id);
+
+    await service.seek(15_000);
+    expect(service.getState().positionMs).toBe(15_000);
+
+    await service.pause();
+    expect(service.getState().status).toBe('paused');
+
+    await service.skipToNext();
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
+    expect(service.getState().queueTrackIds).toEqual([firstTrack.id, secondTrack.id]);
+  });
 
   it('supports previous-track navigation through the original album order', async () => {
     await saveTrack(firstTrack);
@@ -92,6 +123,67 @@ beforeEach(async () => {
     expect(service.getState().currentTrackId).toBe(firstTrack.id);
     await service.skipToNext();
     expect(service.getState().currentTrackId).toBe(secondTrack.id);
+  });
+
+  it('records actual playback starts in local track statistics and history', async () => {
+    await saveTrack(firstTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    await waitFor(async () => {
+      const stats = await getTrackPlaybackStats();
+      expect(stats.get(firstTrack.id)?.playCount).toBe(1);
+    });
+    const history = await getListeningHistory();
+    expect(history[0]?.trackId).toBe(firstTrack.id);
+  });
+
+  it('reports a missing local source instead of pretending playback started', async () => {
+    await libraryDatabase.saveTrack(firstTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    expect(service.getState().status).toBe('error');
+    expect(service.getState().error).toMatch(/source/i);
+  });
+
+  it('persists and restores the per-track resume position', async () => {
+    await saveTrack(firstTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+    await service.seek(24_000);
+    await service.pause();
+    const stored = await getTrackResumePosition(firstTrack.id);
+    expect(stored?.positionMs).toBe(24_000);
+
+    await service.destroy();
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.play();
+    expect(service.getState().positionMs).toBe(24_000);
+  });
+
+  it('starts and cancels a countdown sleep timer', async () => {
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    service.startSleepTimer({ minutes: 2 });
+    expect(service.getState().sleepTimerMode).toBe('countdown');
+    service.cancelSleepTimer();
+    expect(service.getState().sleepTimerMode).toBe('off');
+    expect(service.getState().sleepTimerRemainingMs).toBe(0);
+  });
+
+  it('releases the previous temporary audio URL when switching tracks', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+    await service.skipToNext();
+    expect(revoke).toHaveBeenCalledWith('blob:local-audio-test');
   });
 
   it('supports queue additions, Play next, removal, reordering and clearing upcoming tracks', async () => {
@@ -141,6 +233,8 @@ beforeEach(async () => {
 
     await service.setShuffleMode('off');
     expect(service.getState().queueTrackIds).toEqual([firstTrack.id, secondTrack.id, thirdTrack.id]);
+    await service.setShuffleMode('smart');
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
   });
 
   it('advances on track completion and respects repeat all, repeat one and repeat off', async () => {
@@ -159,9 +253,10 @@ beforeEach(async () => {
     await waitFor(() => expect(service?.getState().currentTrackId).toBe(firstTrack.id));
 
     service.setRepeatMode('one');
+    const callsBeforeRepeat = vi.mocked(audio.play).mock.calls.length;
     audio.dispatchEvent(new Event('ended'));
     expect(service.getState().currentTrackId).toBe(firstTrack.id);
-    expect(audio.play).toHaveBeenCalled();
+    expect(vi.mocked(audio.play).mock.calls.length).toBe(callsBeforeRepeat + 1);
 
     await service.playQueuedTrack(secondTrack.id);
     service.setRepeatMode('off');
@@ -204,96 +299,5 @@ beforeEach(async () => {
     audio.dispatchEvent(new Event('error'));
     expect(service.getState().status).toBe('error');
     expect(service.getState().error).toMatch(/cannot decode/i);
-  });
-
-});
-
-afterEach(async () => {
-  if (service) await service.destroy();
-  service = undefined;
-  await resetDatabaseConnectionForTests();
-  await deleteDB('local-audio-library');
-});
-
-describe('WebPlaybackService', () => {
-  it('plays, pauses, seeks and advances through the current queue', async () => {
-    await saveTrack(firstTrack);
-    await saveTrack(secondTrack);
-    service = new WebPlaybackService(createAudio());
-    await service.initialize();
-    await service.playContext([firstTrack, secondTrack], firstTrack.id);
-
-    expect(service.getState().status).toBe('playing');
-    expect(service.getState().currentTrackId).toBe(firstTrack.id);
-
-    await service.seek(15_000);
-    expect(service.getState().positionMs).toBe(15_000);
-
-    await service.pause();
-    expect(service.getState().status).toBe('paused');
-
-    await service.skipToNext();
-    expect(service.getState().currentTrackId).toBe(secondTrack.id);
-    expect(service.getState().queueTrackIds).toEqual([firstTrack.id, secondTrack.id]);
-  });
-
-  it('records actual playback starts in local track statistics and history', async () => {
-    await saveTrack(firstTrack);
-    service = new WebPlaybackService(createAudio());
-    await service.initialize();
-    await service.playContext([firstTrack], firstTrack.id);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    const stats = await getTrackPlaybackStats();
-    const history = await getListeningHistory();
-    expect(stats.get(firstTrack.id)?.playCount).toBe(1);
-    expect(history[0]?.trackId).toBe(firstTrack.id);
-  });
-
-  it('reports a missing local source instead of pretending playback started', async () => {
-    const { saveTrack: saveMetadataOnly } = await import('../library/database');
-    await saveMetadataOnly(firstTrack);
-    service = new WebPlaybackService(createAudio());
-    await service.initialize();
-    await service.playContext([firstTrack], firstTrack.id);
-
-    expect(service.getState().status).toBe('error');
-    expect(service.getState().error).toMatch(/source/i);
-  });
-
-  it('persists and restores the per-track resume position', async () => {
-    await saveTrack(firstTrack);
-    service = new WebPlaybackService(createAudio());
-    await service.initialize();
-    await service.playContext([firstTrack], firstTrack.id);
-    await service.seek(24_000);
-    await service.pause();
-    const stored = await getTrackResumePosition(firstTrack.id);
-    expect(stored?.positionMs).toBe(24_000);
-    await service.destroy();
-    service = new WebPlaybackService(createAudio());
-    await service.initialize();
-    await service.play();
-    expect(service.getState().positionMs).toBe(24_000);
-  });
-
-  it('starts and cancels a countdown sleep timer', async () => {
-    service = new WebPlaybackService(createAudio());
-    await service.initialize();
-    service.startSleepTimer({ minutes: 2 });
-    expect(service.getState().sleepTimerMode).toBe('countdown');
-    service.cancelSleepTimer();
-    expect(service.getState().sleepTimerMode).toBe('off');
-    expect(service.getState().sleepTimerRemainingMs).toBe(0);
-  });
-
-  it('releases the previous temporary audio URL when switching tracks', async () => {
-    await saveTrack(firstTrack);
-    await saveTrack(secondTrack);
-    service = new WebPlaybackService(createAudio());
-    await service.initialize();
-    await service.playContext([firstTrack, secondTrack], firstTrack.id);
-    await service.skipToNext();
-    expect(revoke).toHaveBeenCalledWith('blob:local-audio-test');
   });
 });
