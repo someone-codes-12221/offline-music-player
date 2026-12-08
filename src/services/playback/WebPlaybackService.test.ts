@@ -188,6 +188,31 @@ describe('WebPlaybackService', () => {
     expect(source.connect).toHaveBeenCalledWith(analyser);
     expect(analyser.connect).toHaveBeenCalledWith(context.destination);
     expect(context.resume).toHaveBeenCalledTimes(1);
+    expect(context.resume.mock.invocationCallOrder[0]).toBeLessThan(
+      context.createMediaElementSource.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
+    );
+    expect(audio.play).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves the audio element on its native path when context resume is blocked', async () => {
+    const audio = createAudio();
+    const context = {
+      state: 'suspended' as AudioContextState,
+      destination: {},
+      createAnalyser: vi.fn(),
+      createMediaElementSource: vi.fn(),
+      resume: vi.fn(async () => { throw new DOMException('Gesture required', 'NotAllowedError'); }),
+      close: vi.fn(async () => undefined),
+    };
+    vi.stubGlobal('AudioContext', vi.fn(function MockAudioContext() { return context; }));
+    service = new WebPlaybackService(audio);
+
+    await expect(service.resumeAudioAnalysis()).resolves.toBeNull();
+
+    expect(context.resume).toHaveBeenCalledTimes(1);
+    expect(context.createMediaElementSource).not.toHaveBeenCalled();
+    expect(context.close).toHaveBeenCalledTimes(1);
     expect(audio.play).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
