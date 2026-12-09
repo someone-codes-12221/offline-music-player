@@ -77,8 +77,8 @@ describe('listening insights aggregation', () => {
 
   it('builds chart buckets for both listening-time and track-count metrics', () => {
     const result = calculateListeningInsights(history, 'week', now, custom);
-    const today = result.chartBuckets.find((bucket) => bucket.label === 'Wed 15');
-    const yesterday = result.chartBuckets.find((bucket) => bucket.label === 'Tue 14');
+    const today = result.chartBuckets.find((bucket) => new Date(bucket.startMs).getDate() === 15);
+    const yesterday = result.chartBuckets.find((bucket) => new Date(bucket.startMs).getDate() === 14);
     expect(today?.listeningMs).toBe(90_000);
     expect(today?.tracksPlayed).toBe(1);
     expect(yesterday?.listeningMs).toBe(180_000);
