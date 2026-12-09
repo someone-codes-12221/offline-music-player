@@ -524,9 +524,11 @@ describe('WebPlaybackService', () => {
     await service.playContext([firstTrack], firstTrack.id);
 
     advancePlayback(audio, 90);
+    await service.pause();
     expect(await getListeningHistory()).toHaveLength(1);
 
     await service.skipToPrevious();
+    await service.play();
     advancePlayback(audio, 89);
     await service.pause();
     expect(await getListeningHistory()).toHaveLength(1);
