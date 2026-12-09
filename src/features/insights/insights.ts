@@ -1,7 +1,10 @@
+import type { LibraryTrack } from '../../types/library';
 import type { PlaybackHistoryEntry } from '../../types/music';
 
 export type InsightsDateRange = 'all' | 'today' | 'week' | 'month' | 'year' | 'custom';
 export type InsightsMetric = 'time' | 'tracks';
+export type RankingCategory = 'artists' | 'tracks' | 'albums';
+export type RankingSort = 'plays' | 'time';
 
 export interface CustomDateRange {
   start: string;
@@ -23,7 +26,24 @@ export interface ListeningInsights {
   artistsPlayed: number;
   albumsPlayed: number;
   chartBuckets: ListeningChartBucket[];
+  /** The exact qualifying records used by the overview and chart for this date range. */
+  filteredHistory: PlaybackHistoryEntry[];
   hasValidRange: boolean;
+}
+
+export interface MusicRankingItem {
+  key: string;
+  title: string;
+  subtitle: string;
+  playCount: number;
+  listeningMs: number;
+  artworkId?: string;
+}
+
+export interface MusicRankings {
+  artists: MusicRankingItem[];
+  tracks: MusicRankingItem[];
+  albums: MusicRankingItem[];
 }
 
 interface DateBounds {
@@ -285,6 +305,7 @@ export function calculateListeningInsights(
       artistsPlayed: 0,
       albumsPlayed: 0,
       chartBuckets: [],
+      filteredHistory: [],
       hasValidRange: false,
     };
   }
@@ -336,8 +357,182 @@ export function calculateListeningInsights(
     artistsPlayed: artists.size,
     albumsPlayed: albums.size,
     chartBuckets,
+    filteredHistory: filtered,
     hasValidRange: true,
   };
+}
+
+function addRankingPlay(
+  groups: Map<string, MusicRankingItem>,
+  key: string,
+  title: string,
+  subtitle: string,
+  entry: PlaybackHistoryEntry,
+  artworkId?: string,
+): void {
+  let group = groups.get(key);
+  if (!group) {
+    group = { key, title, subtitle, playCount: 0, listeningMs: 0, ...(artworkId ? { artworkId } : {}) };
+    groups.set(key, group);
+  }
+  group.playCount += 1;
+  if (Number.isFinite(entry.listenedMs) && entry.listenedMs > 0) {
+    group.listeningMs += entry.listenedMs;
+  }
+  if (!group.artworkId && artworkId) group.artworkId = artworkId;
+  if (!group.subtitle && subtitle) group.subtitle = subtitle;
+}
+
+/**
+ * Aggregates artist, track and album rankings from the already date-filtered
+ * qualifying events. Current library rows enrich deleted-safe metadata snapshots;
+ * the library is never treated as the source of play counts.
+ */
+export function buildMusicRankings(
+  history: readonly PlaybackHistoryEntry[],
+  libraryTracks: readonly LibraryTrack[],
+): MusicRankings {
+  const tracksById = new Map(libraryTracks.map((track) => [track.id, track]));
+  const artistNamesById = new Map<string, string>();
+  const albumDetailsById = new Map<string, { title: string; subtitle: string; artworkId?: string }>();
+  const albumIdsByTitle = new Map<string, Set<string>>();
+  const albumIdsByMetadata = new Map<string, string | null>();
+
+  for (const track of libraryTracks) {
+    const artistIds = [...new Set((track.artistIds ?? []).filter(Boolean))];
+    if (hasKnownMetadata(track.artist)) {
+      for (const artistId of artistIds) {
+        if (!artistNamesById.has(artistId)) artistNamesById.set(artistId, track.artist);
+      }
+    }
+
+    if (!track.albumId || !hasKnownMetadata(track.album)) continue;
+    const albumTitle = track.album;
+    const current = albumDetailsById.get(track.albumId);
+    albumDetailsById.set(track.albumId, {
+      title: hasKnownMetadata(current?.title) ? current.title : albumTitle,
+      subtitle: hasKnownMetadata(current?.subtitle)
+        ? current.subtitle
+        : (hasKnownMetadata(track.albumArtist) ? track.albumArtist : hasKnownMetadata(track.artist) ? track.artist : ''),
+      ...(current?.artworkId || track.artworkId ? { artworkId: current?.artworkId ?? track.artworkId } : {}),
+    });
+
+    const titleKey = normalise(albumTitle);
+    const idsForTitle = albumIdsByTitle.get(titleKey) ?? new Set<string>();
+    idsForTitle.add(track.albumId);
+    albumIdsByTitle.set(titleKey, idsForTitle);
+
+    const metadataKey = titleKey + '::' + artistIds.slice().sort().join('|');
+    const mappedId = albumIdsByMetadata.get(metadataKey);
+    if (mappedId === undefined) albumIdsByMetadata.set(metadataKey, track.albumId);
+    else if (mappedId !== track.albumId) albumIdsByMetadata.set(metadataKey, null);
+  }
+
+  const artistGroups = new Map<string, MusicRankingItem>();
+  const trackGroups = new Map<string, MusicRankingItem>();
+  const albumGroups = new Map<string, MusicRankingItem>();
+  const artistTrackIds = new Map<string, Set<string>>();
+
+  for (const entry of history) {
+    const currentTrack = tracksById.get(entry.trackId);
+    const trackTitle = hasKnownMetadata(currentTrack?.title)
+      ? currentTrack.title
+      : hasKnownMetadata(entry.title) ? entry.title : 'Unknown Track';
+    const trackArtist = hasKnownMetadata(currentTrack?.artist)
+      ? currentTrack.artist
+      : hasKnownMetadata(entry.artist) ? entry.artist : '';
+    const trackAlbum = hasKnownMetadata(currentTrack?.album)
+      ? currentTrack.album
+      : hasKnownMetadata(entry.album) ? entry.album : '';
+    const trackSubtitle = [trackArtist, trackAlbum].filter(Boolean).join(' · ') || 'Track details unavailable';
+    const trackArtwork = currentTrack?.artworkId ?? entry.artworkId;
+    addRankingPlay(trackGroups, entry.trackId, trackTitle, trackSubtitle, entry, trackArtwork);
+
+    const artistIds = [...new Set(
+      ((entry.artistIds?.length ? entry.artistIds : currentTrack?.artistIds) ?? []).filter((id) => Boolean(id.trim())),
+    )];
+    let attributedArtists = 0;
+    for (const artistId of artistIds) {
+      const artistName = artistNamesById.get(artistId)
+        ?? (artistIds.length === 1
+          ? (hasKnownMetadata(entry.artist) ? entry.artist : currentTrack?.artist)
+          : undefined);
+      if (!hasKnownMetadata(artistName)) continue;
+      const artistKey = 'id:' + artistId;
+      addRankingPlay(artistGroups, artistKey, artistName, 'Artist', entry, trackArtwork);
+      const artistTracks = artistTrackIds.get(artistKey) ?? new Set<string>();
+      artistTracks.add(entry.trackId);
+      artistTrackIds.set(artistKey, artistTracks);
+      attributedArtists += 1;
+    }
+
+    if (attributedArtists === 0) {
+      const fallbackArtist = hasKnownMetadata(entry.artist) ? entry.artist : currentTrack?.artist;
+      if (hasKnownMetadata(fallbackArtist)) {
+        const artistKey = 'name:' + normalise(fallbackArtist);
+        addRankingPlay(artistGroups, artistKey, fallbackArtist, 'Artist', entry, trackArtwork);
+        const artistTracks = artistTrackIds.get(artistKey) ?? new Set<string>();
+        artistTracks.add(entry.trackId);
+        artistTrackIds.set(artistKey, artistTracks);
+      }
+    }
+
+    if (!hasKnownMetadata(trackAlbum)) continue;
+    const artistSignature = artistIds.length > 0
+      ? artistIds.slice().sort().join('|')
+      : normalise(trackArtist);
+    const albumMetadataKey = normalise(trackAlbum) + '::' + artistSignature;
+    const inferredAlbumId = albumIdsByMetadata.get(albumMetadataKey)
+      ?? (albumIdsByTitle.get(normalise(trackAlbum))?.size === 1
+        ? [...(albumIdsByTitle.get(normalise(trackAlbum)) ?? [])][0]
+        : undefined);
+    const albumId = currentTrack?.albumId ?? inferredAlbumId;
+    const albumKey = albumId
+      ? 'id:' + albumId
+      : 'fallback:' + normalise(trackAlbum) + '::' + artistSignature;
+    const albumDetails = albumId ? albumDetailsById.get(albumId) : undefined;
+    const albumArtist = hasKnownMetadata(currentTrack?.albumArtist)
+      ? currentTrack.albumArtist
+      : hasKnownMetadata(albumDetails?.subtitle) ? albumDetails.subtitle : trackArtist;
+    addRankingPlay(
+      albumGroups,
+      albumKey,
+      trackAlbum,
+      hasKnownMetadata(albumArtist) ? albumArtist : 'Album',
+      entry,
+      currentTrack?.artworkId ?? albumDetails?.artworkId ?? entry.artworkId,
+    );
+  }
+
+  for (const [artistKey, item] of artistGroups) {
+    const uniqueTracks = artistTrackIds.get(artistKey)?.size ?? 0;
+    item.subtitle = uniqueTracks + (uniqueTracks === 1 ? ' track' : ' tracks');
+  }
+
+  return {
+    artists: sortRankingItems([...artistGroups.values()], 'plays'),
+    tracks: sortRankingItems([...trackGroups.values()], 'plays'),
+    albums: sortRankingItems([...albumGroups.values()], 'plays'),
+  };
+}
+
+/** Stable deterministic ordering; secondary stats and then names break exact ties. */
+export function sortRankingItems(
+  items: readonly MusicRankingItem[],
+  sort: RankingSort,
+): MusicRankingItem[] {
+  return [...items].sort((first, second) => {
+    const primary = sort === 'plays'
+      ? second.playCount - first.playCount
+      : second.listeningMs - first.listeningMs;
+    if (primary !== 0) return primary;
+    const secondary = sort === 'plays'
+      ? second.listeningMs - first.listeningMs
+      : second.playCount - first.playCount;
+    if (secondary !== 0) return secondary;
+    const titleOrder = normalise(first.title).localeCompare(normalise(second.title));
+    return titleOrder || first.key.localeCompare(second.key);
+  });
 }
 
 export function formatListeningDuration(durationMs: number): string {
