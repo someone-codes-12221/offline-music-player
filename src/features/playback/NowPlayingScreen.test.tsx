@@ -233,11 +233,13 @@ describe('NowPlayingScreen', () => {
     const path = progress.querySelector<SVGPathElement>('.np-playing-progress__value');
     expect(path).toHaveAttribute('stroke-dasharray', '720');
     expect(resizeObservers).toHaveLength(1);
-    expect(resizeObservers[0].observedElements).toContain(path?.ownerSVGElement);
-    expect(resizeObservers[0].observedElements).toContain(path?.ownerSVGElement?.parentElement);
+    const resizeObserver = resizeObservers[0];
+    if (!resizeObserver) throw new Error('ResizeObserver was not registered');
+    expect(resizeObserver.observedElements).toContain(path?.ownerSVGElement);
+    expect(resizeObserver.observedElements).toContain(path?.ownerSVGElement?.parentElement);
 
     measuredPathLength = 900;
-    resizeObservers[0].trigger();
+    resizeObserver.trigger();
 
     expect(path).toHaveAttribute('stroke-dasharray', '900');
     expect(Number(path?.getAttribute('stroke-dashoffset'))).toBeCloseTo(840);
