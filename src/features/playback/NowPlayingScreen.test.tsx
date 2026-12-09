@@ -226,8 +226,15 @@ describe('NowPlayingScreen', () => {
     const advancedToSeventyFivePercent = { ...resumedAtSixtyPercent, positionMs: 135_000 };
     renderPlaybackState(advancedToSeventyFivePercent, track);
 
+    fireEvent.change(screen.getByRole('slider', { name: 'Track position' }), {
+      target: { value: '45000' },
+    });
+    expect(service.seek).toHaveBeenCalledWith(45_000);
+    const soughtBackward = { ...advancedToSeventyFivePercent, positionMs: 45_000 };
+    renderPlaybackState(soughtBackward, track);
+
     const switchedTrackAtZero = {
-      ...advancedToSeventyFivePercent,
+      ...soughtBackward,
       currentTrackId: secondTrack.id,
       queueTrackIds: [secondTrack.id],
       positionMs: 0,
