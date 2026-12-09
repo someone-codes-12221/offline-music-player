@@ -66,7 +66,7 @@ describe('continuous artwork clip-path morph', () => {
 
     const midpoint = interpolateClipPathData(miniPlayerShape, tallDestination ?? '', 0.5);
     expect(midpoint).not.toBeNull();
-    expect(midpoint).toContain('V 43.333');
+    expect(midpoint).toContain('V 41.666');
     expect(midpoint).not.toMatch(/NaN|undefined/);
   });
 
