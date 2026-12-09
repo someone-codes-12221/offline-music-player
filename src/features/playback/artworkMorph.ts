@@ -37,6 +37,9 @@ interface ActiveTransition {
   token: number;
   direction: 'open' | 'close';
   overlay: HTMLDivElement;
+  clipDefinitions: SVGSVGElement;
+  clipPathElement: SVGPathElement;
+  clipPathFrame: number | null;
   animations: Animation[];
   restoreVisibility: Array<() => void>;
   resizeHandler: () => void;
@@ -52,6 +55,8 @@ interface ImageFrame {
 
 const MORPH_DURATION = 640;
 const MORPH_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const PATH_NUMBER_PATTERN = /[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/gi;
 const SUPPORTING_UI_SELECTOR = [
   '.now-playing-header',
   '.np-playing-track',
@@ -143,10 +148,15 @@ function hideElement(element: HTMLElement): () => void {
 function cleanupTransition(current: ActiveTransition): void {
   if (activeTransition !== current) return;
   activeTransition = null;
+  if (current.clipPathFrame !== null) {
+    window.cancelAnimationFrame(current.clipPathFrame);
+    current.clipPathFrame = null;
+  }
   current.animations.forEach((animation) => animation.cancel());
   window.removeEventListener('resize', current.resizeHandler);
   current.restoreVisibility.forEach((restore) => restore());
   current.overlay.remove();
+  current.clipDefinitions.remove();
 }
 
 function cancelActiveTransition(): void {
@@ -186,7 +196,7 @@ function parseRadius(value: string, width: number, height: number): { x: number;
   };
 }
 
-function roundedSquarePath(width: number, height: number, radiusX: number, radiusY: number): string {
+export function roundedSquarePath(width: number, height: number, radiusX: number, radiusY: number): string {
   const rx = Math.min(Math.max(radiusX, 0), width / 2);
   const ry = Math.min(Math.max(radiusY, 0), height / 2);
   const k = 0.5522847498;
@@ -203,7 +213,7 @@ function roundedSquarePath(width: number, height: number, radiusX: number, radiu
   ].join(' ');
 }
 
-function expandedDestinationPath(pathData: string, width: number, height: number): string | null {
+export function expandedDestinationPath(pathData: string, width: number, height: number): string | null {
   const values = pathData.match(/[-+]?(?:\d*\.?\d+)/g)?.map(Number);
   if (!values || values.length !== 16) return null;
   const [x0, y0, x1, y1, c1x, c1y, c2x, c2y, end1x, end1y, c3x, c3y, c4x, c4y, end2x, end2y] = values as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
@@ -219,6 +229,98 @@ function expandedDestinationPath(pathData: string, width: number, height: number
     'C ' + x(x0) + ' ' + y(y0) + ' ' + x(x0) + ' ' + y(y0) + ' ' + x(x0) + ' ' + y(y0),
     'Z',
   ].join(' ');
+}
+
+
+function pathCommandSignature(pathData: string): string {
+  return pathData.replace(PATH_NUMBER_PATTERN, '').replace(/[\s,]+/g, '').toUpperCase();
+}
+
+/**
+ * Interpolates matching SVG path command sequences by updating their coordinates.
+ * Returning null is intentional: an incompatible path must never silently lose its clip.
+ */
+export function interpolateClipPathData(
+  startPath: string,
+  endPath: string,
+  progress: number,
+): string | null {
+  const startValues = startPath.match(PATH_NUMBER_PATTERN)?.map(Number) ?? [];
+  const endValues = endPath.match(PATH_NUMBER_PATTERN)?.map(Number) ?? [];
+  if (
+    startValues.length === 0 ||
+    startValues.length !== endValues.length ||
+    pathCommandSignature(startPath) !== pathCommandSignature(endPath)
+  ) {
+    return null;
+  }
+
+  const amount = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+  if (amount === 0) return startPath;
+  if (amount === 1) return endPath;
+
+  let valueIndex = 0;
+  return startPath.replace(PATH_NUMBER_PATTERN, () => {
+    const startValue = startValues[valueIndex] ?? 0;
+    const endValue = endValues[valueIndex] ?? startValue;
+    valueIndex += 1;
+    return formatNumber(startValue + (endValue - startValue) * amount);
+  });
+}
+
+function bezierCoordinate(progress: number, firstControl: number, secondControl: number): number {
+  const inverse = 1 - progress;
+  return 3 * inverse * inverse * progress * firstControl +
+    3 * inverse * progress * progress * secondControl +
+    progress * progress * progress;
+}
+
+/** Mirrors the cubic-bezier timing used by the FLIP and image animations. */
+function easedMorphProgress(progress: number): number {
+  const amount = Math.min(1, Math.max(0, progress));
+  if (amount === 0 || amount === 1) return amount;
+
+  let lower = 0;
+  let upper = 1;
+  for (let iteration = 0; iteration < 18; iteration += 1) {
+    const middle = (lower + upper) / 2;
+    if (bezierCoordinate(middle, 0.22, 0.36) < amount) lower = middle;
+    else upper = middle;
+  }
+  const parameter = (lower + upper) / 2;
+  return bezierCoordinate(parameter, 1, 1);
+}
+
+function animateClipPath(
+  current: ActiveTransition,
+  animation: Animation,
+  startPath: string,
+  endPath: string,
+): void {
+  const startedAt = window.performance.now();
+
+  const update = (timestamp: number) => {
+    if (activeTransition !== current) return;
+
+    const animationTime = typeof animation.currentTime === 'number'
+      ? animation.currentTime
+      : timestamp - startedAt;
+    const linearProgress = Math.min(1, Math.max(0, animationTime / MORPH_DURATION));
+    const easedProgress = easedMorphProgress(linearProgress);
+    const nextPath = interpolateClipPathData(startPath, endPath, easedProgress);
+
+    // Keep the last valid clip in place if a browser frame is delayed; never clear the mask.
+    if (nextPath) current.clipPathElement.setAttribute('d', nextPath);
+
+    if (linearProgress < 1) {
+      current.clipPathFrame = window.requestAnimationFrame(update);
+    } else {
+      current.clipPathElement.setAttribute('d', endPath);
+      current.clipPathFrame = null;
+    }
+  };
+
+  current.clipPathFrame = window.requestAnimationFrame(update);
 }
 
 function clipPathFor(target: ArtworkTarget, width: number, height: number, scaleX: number, scaleY: number): string {
@@ -324,7 +426,7 @@ function startMorph(
     pointerEvents: 'none',
     transformOrigin: 'top left',
     transform: flip.from,
-    willChange: 'transform, clip-path',
+    willChange: 'transform',
     border: from.visual.border,
     borderRadius: from.visual.borderRadius,
     boxShadow: from.visual.boxShadow,
@@ -349,23 +451,54 @@ function startMorph(
   });
   overlay.appendChild(image);
 
-  const startClip = 'path("' + startPath + '")';
-  const endClip = 'path("' + endPath + '")';
-  const supportsPathMorph = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
-    CSS.supports('clip-path', startClip) && CSS.supports('clip-path', endClip);
-  if (!supportsPathMorph) {
+  const compatibleStartPath = interpolateClipPathData(startPath, endPath, 0);
+  if (!compatibleStartPath) {
+    // Do not create an unmasked overlay if the two source shapes cannot be interpolated.
     if (direction === 'close') onClose?.();
     return;
   }
-  overlay.style.clipPath = startClip;
+
+  const token = ++transitionToken;
+  const clipPathId = 'artwork-morph-clip-' + token;
+  const clipDefinitions = document.createElementNS(SVG_NAMESPACE, 'svg');
+  const definitions = document.createElementNS(SVG_NAMESPACE, 'defs');
+  const clipPath = document.createElementNS(SVG_NAMESPACE, 'clipPath');
+  const clipPathElement = document.createElementNS(SVG_NAMESPACE, 'path');
+  clipDefinitions.setAttribute('width', '0');
+  clipDefinitions.setAttribute('height', '0');
+  clipDefinitions.setAttribute('aria-hidden', 'true');
+  clipDefinitions.setAttribute('focusable', 'false');
+  Object.assign(clipDefinitions.style, {
+    position: 'fixed',
+    left: '0',
+    top: '0',
+    width: '0',
+    height: '0',
+    overflow: 'hidden',
+    pointerEvents: 'none',
+  });
+  clipPath.setAttribute('id', clipPathId);
+  clipPath.setAttribute('clipPathUnits', 'userSpaceOnUse');
+  clipPathElement.setAttribute('d', startPath);
+  clipPath.appendChild(clipPathElement);
+  definitions.appendChild(clipPath);
+  clipDefinitions.appendChild(definitions);
+
+  // Use the same SVG clip-path mechanism as the real Now Playing artwork.
+  // Only the path's coordinates change; the travelling image is clipped on every frame.
+  overlay.style.clipPath = 'url(#' + clipPathId + ')';
+  overlay.style.setProperty('-webkit-clip-path', 'url(#' + clipPathId + ')');
+  document.body.appendChild(clipDefinitions);
   document.body.appendChild(overlay);
 
   const restoreVisibility = [hideElement(from.element), hideElement(to.element)];
-  const token = ++transitionToken;
   const current: ActiveTransition = {
     token,
     direction,
     overlay,
+    clipDefinitions,
+    clipPathElement,
+    clipPathFrame: null,
     animations: [],
     restoreVisibility,
     resizeHandler: () => finishForResize(token),
@@ -389,20 +522,24 @@ function startMorph(
       { duration: MORPH_DURATION, easing: MORPH_EASING, fill: 'both' },
     ));
 
-    const artworkFrames: Keyframe[] = supportsPathMorph
-      ? [
-          { transform: flip.from, clipPath: startClip, border: from.visual.border, borderRadius: from.visual.borderRadius, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
-          { transform: flip.to, clipPath: endClip, border: to.visual.border, borderRadius: to.visual.borderRadius, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
-        ]
-      : [];
-    const artworkAnimation = overlay.animate(artworkFrames, {
-      duration: MORPH_DURATION,
-      easing: MORPH_EASING,
-      fill: 'both',
-    });
+    const artworkAnimation = overlay.animate(
+      [
+        { transform: flip.from, border: from.visual.border, borderRadius: from.visual.borderRadius, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
+        { transform: flip.to, border: to.visual.border, borderRadius: to.visual.borderRadius, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
+      ],
+      {
+        duration: MORPH_DURATION,
+        easing: MORPH_EASING,
+        fill: 'both',
+      },
+    );
     current.animations.push(artworkAnimation);
+    animateClipPath(current, artworkAnimation, startPath, endPath);
     animateSupportingUi(screen, direction, current.animations);
-    artworkAnimation.onfinish = () => finishTransition(token);
+    artworkAnimation.onfinish = () => {
+      current.clipPathElement.setAttribute('d', endPath);
+      finishTransition(token);
+    };
     window.addEventListener('resize', current.resizeHandler, { once: true });
   } catch {
     if (direction === 'close') onClose?.();
