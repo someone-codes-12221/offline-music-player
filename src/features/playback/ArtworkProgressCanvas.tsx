@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   ARTWORK_PROGRESS_POINTS,
   getPartialArtworkPath,
@@ -34,7 +34,7 @@ export function ArtworkProgressCanvas({ progress }: ArtworkProgressCanvasProps) 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawRef = useRef<() => void>(() => undefined);
 
-  drawRef.current = () => {
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -86,13 +86,17 @@ export function ArtworkProgressCanvas({ progress }: ArtworkProgressCanvasProps) 
     const activePoints = getPartialArtworkPath(safeProgress);
     if (safeProgress > 0 && activePoints.length > 1) {
       context.strokeStyle = accentColor;
-      context.shadowColor = accentColor;
-      context.shadowBlur = 4 / scale;
+      context.shadowColor = `color-mix(in srgb, ${accentColor} 55%, transparent)`;
+      context.shadowBlur = 4;
       strokePoints(context, activePoints);
       context.shadowBlur = 0;
       context.shadowColor = 'transparent';
     }
-  };
+  }, [progress]);
+
+  useEffect(() => {
+    drawRef.current = draw;
+  }, [draw]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -104,8 +108,8 @@ export function ArtworkProgressCanvas({ progress }: ArtworkProgressCanvasProps) 
   }, []);
 
   useEffect(() => {
-    drawRef.current();
-  });
+    draw();
+  }, [draw]);
 
   return (
     <canvas
