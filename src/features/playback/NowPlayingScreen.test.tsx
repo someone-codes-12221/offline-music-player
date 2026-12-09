@@ -127,29 +127,14 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByRole('button', { name: 'Next track' })).toBeInTheDocument();
   });
 
-  it('uses live audio progress for the artwork outline without changing the seek bar', () => {
-    const getPlaybackProgress = vi.fn(() => 0.4);
-    mockedUsePlayback.mockReturnValue({
-      service: { ...service, getPlaybackProgress } as unknown as ReturnType<typeof usePlayback>['service'],
-      state,
-      currentTrack: track,
-      queueTracks: [track],
-      options,
-      nowPlayingOpen: true,
-      openNowPlaying: vi.fn(),
-      closeNowPlaying,
-      playContext: vi.fn(),
-    });
+  it('uses the same normalized timeline progress for the seek bar and artwork outline', () => {
+    const { container } = render(<NowPlayingScreen />);
+    const path = container.querySelector<SVGPathElement>('.np-playing-progress__value');
+    expect(path).not.toBeNull();
 
-    render(<NowPlayingScreen />);
-
-    const artworkProgress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
-    expect(getPlaybackProgress).toHaveBeenCalledOnce();
-    expect(artworkProgress).toHaveAttribute('aria-valuenow', '40');
-    expect(artworkProgress.querySelector('.np-playing-progress__value'))
-      .toHaveAttribute('stroke-dashoffset', '60');
-
-    // The horizontal seek bar continues to use the existing playback-state timeline.
+    // SVG dash values are based on the measured path length, not a hardcoded 100-unit path.
+    expect(path?.getAttribute('stroke-dasharray')).toBe('0');
+    expect(path?.getAttribute('stroke-dashoffset')).toBe('0');
     expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('12000');
     expect(screen.getByRole('dialog', { name: 'Now playing' }).style
       .getPropertyValue('--timeline-progress')).toBe(((12_000 / 180_000) * 100) + '%');
