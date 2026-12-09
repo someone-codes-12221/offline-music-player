@@ -519,6 +519,28 @@ describe('WebPlaybackService', () => {
     expect((await getTrackPlaybackStats()).get(firstTrack.id)?.playCount).toBe(2);
   });
 
+  it('treats Previous from the middle of a track as a separate replay session', async () => {
+    vi.useFakeTimers();
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    advancePlayback(audio, 90);
+    expect(await getListeningHistory()).toHaveLength(1);
+
+    await service.skipToPrevious();
+    advancePlayback(audio, 89);
+    await service.pause();
+    expect(await getListeningHistory()).toHaveLength(1);
+
+    await service.play();
+    advancePlayback(audio, 1);
+    await service.pause();
+    expect(await getListeningHistory()).toHaveLength(2);
+  });
+
   it('keeps qualified listening history after the playback service is reloaded', async () => {
     vi.useFakeTimers();
     await saveTrack(firstTrack);
