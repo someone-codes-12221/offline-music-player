@@ -121,6 +121,9 @@ export function NowPlayingScreen() {
   const progress = timelineDurationMs > 0
     ? (timelinePositionMs / timelineDurationMs) * 100
     : 0;
+  const artworkProgress = timelineMatchesTrack
+    ? Math.min(100, Math.max(0, service.getPlaybackProgress() * 100))
+    : 0;
 
   if (!nowPlayingOpen || !currentTrack) return null;
 
@@ -314,7 +317,7 @@ export function NowPlayingScreen() {
                   className="np-playing-artwork"
                 />
                 <div className="np-playing-artwork__shade" aria-hidden="true" />
-                <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={artworkProgress}>
                   <defs>
                     <clipPath id={artworkClipId} clipPathUnits="objectBoundingBox">
                       <path d="M 0.05556 0.05556 H 0.94444 V 0.69444 C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444 C 0.23889 0.94444 0.05556 0.82778 0.05556 0.69444 Z" />
@@ -326,7 +329,7 @@ export function NowPlayingScreen() {
                     d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20"
                     pathLength="100"
                     strokeDasharray="100"
-                    strokeDashoffset={100 - progress}
+                    strokeDashoffset={100 - artworkProgress}
                   />
                 </svg>
                 {state.isBuffering || state.status === 'loading'
