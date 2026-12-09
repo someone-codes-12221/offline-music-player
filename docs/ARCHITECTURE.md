@@ -27,6 +27,7 @@
 │   ├── features/
 │   │   ├── home/            # Dashboard backed by local library snapshots
 │   │   ├── library/         # Setup, sources, scan state, category views
+│   │   ├── insights/        # Read-only listening-history aggregation and dashboard
 │   │   └── playback/        # Mini-player, Now Playing and shared playback controls
 │   ├── platform/            # Platform contracts; web/BrowserFileAccess isolates browser pickers and permissions
 │   ├── services/
@@ -41,7 +42,7 @@
 
 ## Application flow
 
-main.tsx loads the CSS system, registers the generated service worker, and mounts React. App.tsx owns HashRouter and the route table. AppShell provides the shared frame, persistent navigation, a local-only search panel, the persistent mini-player and the Now Playing overlay. PlaybackProvider creates one shared WebPlaybackService instance for the app lifetime and exposes its state to presentation components. LibraryPage calls library services and starts playback with the current song, album or artist track-list context; it does not create audio elements. HomePage reads a local snapshot for actual counts and recently added tracks.
+main.tsx loads the CSS system, registers the generated service worker, and mounts React. App.tsx owns HashRouter and the route table. AppShell provides the shared frame, persistent bottom navigation, the hamburger navigation panel, a local-only search panel, the persistent mini-player and the Now Playing overlay. Listening Insights is registered as its own `/insights` route and is linked from the hamburger panel only; it is not a bottom-navigation destination. PlaybackProvider creates one shared WebPlaybackService instance for the app lifetime and exposes its state to presentation components. LibraryPage calls library services and starts playback with the current song, album or artist track-list context; it does not create audio elements. HomePage reads a local snapshot for actual counts and recently added tracks.
 
 ## Local library service
 
@@ -133,3 +134,14 @@ The listening-history measurement helper is used by the existing `WebPlaybackSer
 At 75% of the captured duration, the service writes one event to the existing `history` store using a session-unique ID. The write and the track's qualifying play-count update share one IndexedDB transaction. Further progress and natural completion update that event; a replay gets a new ID and must qualify again. A missing or unreliable duration never produces a counted play.
 
 No IndexedDB schema bump is needed: the version-4 `history` store already has the required key and track/time indexes, and the additional duration, qualification timestamp and metadata snapshot are additive fields on its records. Existing pre-threshold history rows are kept and are excluded from qualifying-history queries and play-count statistics. On the first library snapshot after this change, a one-time IndexedDB transaction rebuilds the existing track play-count and last-played fields from qualifying records, then records a migration marker in local preferences; this keeps existing Home data and Smart Shuffle consistent without repeating an all-history scan on later loads. No history rows are automatically deleted.
+
+
+## Listening Insights dashboard
+
+The Insights page is a read-only consumer of Phase 5.1 history. `getAllQualifyingListeningHistory()` reads all qualifying records from the existing IndexedDB `history` store without the 100-row limit used by the compact history-list helper. It does not create a new tracking pipeline, event store, index, dependency or schema version.
+
+A pure aggregation module calculates the four overview values and activity buckets from the same filtered records: total measured listened duration, qualifying sessions, unique artist IDs (falling back to known artist names), and unique album/artist pairs. The chart buckets preserve both listening milliseconds and qualifying-session counts; changing the visible metric does not recompute or reset the selected date range.
+
+Date filters use local calendar boundaries: Today is local midnight to the next local midnight, This Week begins on Monday, This Month and This Year begin on their calendar periods, and Custom Range includes the whole selected end date. The page validates reversed or incomplete custom ranges. Chart resolution adapts to the chosen period (hours for Today, days for week/month, months for year, and broader buckets for long custom/all-time histories) to keep the mobile chart readable. Empty periods are represented without fabricated data.
+
+The dashboard has no playback-service imports and does not change qualification logic. It includes no rankings, Top Artists/Tracks/Albums, Recently Played list, listening streaks or shareable recap.
