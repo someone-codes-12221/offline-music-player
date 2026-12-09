@@ -106,7 +106,7 @@ export function getPartialArtworkPath(
   if (normalizedProgress === 1) return points.map((point) => ({ ...point }));
 
   const targetDistance = normalizedProgress * totalLength;
-  const partial: ArtworkPathPoint[] = [{ ...points[0] }];
+  const partial: ArtworkPathPoint[] = [{ ...firstPoint }];
 
   for (let index = 1; index < points.length; index += 1) {
     const previous = points[index - 1];
