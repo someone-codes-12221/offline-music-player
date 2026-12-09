@@ -11,7 +11,7 @@ export interface Track {
   artworkUri?: string;
   addedAt?: string;
   lastPlayedAt?: string;
-  /** Number of actual playback starts recorded locally. */
+  /** Number of 75%-qualified listening sessions recorded locally. */
   playCount?: number;
   artist?: string;
   album?: string;
@@ -99,9 +99,23 @@ export interface TrackResumePosition {
 }
 
 export interface PlaybackHistoryEntry {
+  /** Unique identifier for one qualifying playback session. */
   id: string;
   trackId: string;
   startedAt: string;
+  /** Time at which the session first reached the 75% listening threshold. */
+  qualifiedAt?: string;
+  /** Measured media time actually listened to during this session. */
   listenedMs: number;
+  /** Verified duration reported by the active audio resource. */
+  totalDurationMs?: number;
   completed: boolean;
+  /** Track metadata captured when the session began. */
+  title?: string;
+  artist?: string;
+  album?: string;
+  artistIds?: string[];
+  artworkId?: string;
+  genre?: string;
+  year?: number;
 }
