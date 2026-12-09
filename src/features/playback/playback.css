@@ -756,7 +756,7 @@
 .np-playing-progress__value {
   stroke: var(--color-accent-strong);
   stroke-linecap: round;
-  transition: stroke-dashoffset 180ms linear;
+  transition: none;
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-accent-strong) 55%, transparent));
 }
 .np-playing-track {
@@ -1104,7 +1104,7 @@
 .np-playing-progress__value {
   stroke: var(--player-artwork-accent);
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--player-artwork-accent) 55%, transparent));
-  transition: stroke 420ms ease, filter 420ms ease, stroke-dashoffset 180ms linear;
+  transition: stroke 420ms ease, filter 420ms ease;
 }
 
 
