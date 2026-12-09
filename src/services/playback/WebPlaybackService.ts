@@ -165,13 +165,9 @@ export class WebPlaybackService implements PlaybackService {
   getPlaybackProgress = (): number => {
     if (!this.isActiveMediaReady()) return 0;
 
-    const { currentTime, duration } = this.audio;
-    if (
-      !Number.isFinite(currentTime) ||
-      currentTime < 0 ||
-      !Number.isFinite(duration) ||
-      duration <= 0
-    ) return 0;
+    const duration = this.getActiveAudioDurationSeconds();
+    const currentTime = this.audio.currentTime;
+    if (!duration || !Number.isFinite(currentTime) || currentTime < 0) return 0;
 
     return Math.min(1, Math.max(0, currentTime / duration));
   };
@@ -241,7 +237,7 @@ export class WebPlaybackService implements PlaybackService {
       volume: saved?.volume ?? 0.8,
       muted: saved?.muted ?? false,
       status: currentTrackId ? 'paused' : 'idle',
-      durationMs: currentTrackId ? this.tracks.get(currentTrackId)?.durationMs ?? 0 : 0,
+      durationMs: 0,
     };
     this.emit();
     this.updateMediaSession();
@@ -367,10 +363,9 @@ export class WebPlaybackService implements PlaybackService {
 
   async seek(positionMs: number): Promise<void> {
     if (!this.state.currentTrackId || !Number.isFinite(positionMs) || !this.isActiveMediaReady()) return;
-    const maximum = this.audio.duration && Number.isFinite(this.audio.duration)
-      ? this.audio.duration
-      : this.state.durationMs / 1000;
-    const seconds = Math.max(0, Math.min(positionMs / 1000, maximum || Number.MAX_SAFE_INTEGER));
+    const maximum = this.getActiveAudioDurationSeconds();
+    if (!maximum) return;
+    const seconds = Math.max(0, Math.min(positionMs / 1000, maximum));
     try {
       // A seek changes the media position, not the amount actually listened to.
       this.historySample = undefined;
@@ -867,6 +862,16 @@ export class WebPlaybackService implements PlaybackService {
       this.audio.readyState >= 1;
   }
 
+  /**
+   * Returns duration from the currently attached audio resource only.
+   * Library/tag duration is deliberately never used for the playback timeline.
+   */
+  private getActiveAudioDurationSeconds(): number {
+    if (!this.isActiveMediaSource() || this.audio.readyState < 1) return 0;
+    const duration = this.audio.duration;
+    return Number.isFinite(duration) && duration > 0 ? duration : 0;
+  }
+
   private async resolveTrackSource(track: LibraryTrack, userInitiated: boolean): Promise<string> {
     const source: StoredAudioSource | undefined = await getStoredAudioSource(track.id);
     if (!source) throw new Error('Audio source not found in this browser library.');
@@ -950,11 +955,17 @@ export class WebPlaybackService implements PlaybackService {
   private onTimeUpdate = (): void => {
     if (!this.isActiveMediaReady()) return;
     const currentTime = this.audio.currentTime;
-    if (!Number.isFinite(currentTime) || currentTime < 0) return;
-    const duration = Number.isFinite(this.audio.duration) && this.audio.duration >= 0
-      ? this.audio.duration * 1000
-      : this.state.durationMs;
-    this.update({ positionMs: currentTime * 1000, durationMs: duration, isBuffering: false });
+    const durationMs = this.getActiveAudioDurationSeconds() * 1000;
+
+    // Never calculate playback progress from track tags or a previous timeline.
+    // Until the active audio resource reports a valid duration, expose no progress.
+    if (!durationMs || !Number.isFinite(currentTime) || currentTime < 0) {
+      this.update({ positionMs: 0, durationMs: 0, isBuffering: false });
+      return;
+    }
+
+    const positionMs = Math.min(durationMs, currentTime * 1000);
+    this.update({ positionMs, durationMs, isBuffering: false });
     this.sampleListeningProgress();
     if (this.options.resumePositionEnabled && Date.now() - this.lastResumeWrite > 10_000) {
       this.lastResumeWrite = Date.now();
@@ -987,26 +998,34 @@ export class WebPlaybackService implements PlaybackService {
   private onLoadedMetadata = (): void => {
     if (!this.isActiveMediaSource() || this.audio.readyState < 1) return;
     this.mediaMetadataReady = true;
-    const duration = Number.isFinite(this.audio.duration) && this.audio.duration >= 0
-      ? this.audio.duration * 1000
+
+    const durationMs = this.getActiveAudioDurationSeconds() * 1000;
+    const currentTime = this.audio.currentTime;
+    const positionMs = durationMs > 0 && Number.isFinite(currentTime) && currentTime >= 0
+      ? Math.min(durationMs, currentTime * 1000)
       : 0;
+
     this.update({
-      durationMs: duration,
+      positionMs,
+      durationMs,
       isBuffering: this.audio.readyState < 3,
     });
-    if (this.pendingResumeMs > 0) this.applyPendingResume();
+
+    // A saved position is only clamped/applied once the active resource has a
+    // finite, positive duration. durationchange will retry when it becomes valid.
+    if (durationMs > 0 && this.pendingResumeMs > 0) this.applyPendingResume();
     this.updateMediaSessionPosition();
   };
 
   private applyPendingResume(): void {
     if (!this.isActiveMediaReady()) return;
+    const duration = this.getActiveAudioDurationSeconds();
+    if (!duration) return;
+
     const position = this.pendingResumeMs;
     this.pendingResumeMs = 0;
     try {
-      const duration = this.audio.duration;
-      const safePosition = Number.isFinite(duration)
-        ? Math.min(position, Math.max(0, duration * 1000 - 3000))
-        : position;
+      const safePosition = Math.min(position, Math.max(0, duration * 1000 - 3000));
       this.audio.currentTime = safePosition / 1000;
       this.update({ positionMs: safePosition });
       this.historySample = undefined;
