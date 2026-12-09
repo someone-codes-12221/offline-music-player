@@ -230,8 +230,10 @@ function createChartBuckets(
     .map((entry) => Date.parse(entry.qualifiedAt ?? entry.startedAt))
     .filter(Number.isFinite);
   if (eventTimes.length === 0) return [];
-  const earliest = new Date(Math.min(...eventTimes));
-  const latest = new Date(Math.max(now.getTime(), ...eventTimes));
+  const earliestTime = eventTimes.reduce((minimum, value) => Math.min(minimum, value), Number.POSITIVE_INFINITY);
+  const latestTime = eventTimes.reduce((maximum, value) => Math.max(maximum, value), now.getTime());
+  const earliest = new Date(earliestTime);
+  const latest = new Date(latestTime);
   const monthSpan = (latest.getFullYear() - earliest.getFullYear()) * 12
     + latest.getMonth() - earliest.getMonth();
   const end = addLocalMonths(new Date(latest.getFullYear(), latest.getMonth(), 1), 1);
