@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateFlipTransform } from './artworkMorph';
+import { calculateFlipTransform, expandedDestinationPath, interpolateClipPathData, roundedSquarePath } from './artworkMorph';
 
 describe('calculateFlipTransform', () => {
   it('uses the measured position and size of both artwork elements', () => {
@@ -23,5 +23,54 @@ describe('calculateFlipTransform', () => {
     expect(result.scaleX).toBe(7);
     expect(result.scaleY).toBe(8);
     expect(result.to).toBe('translate(16px, -380px) scale(7, 8)');
+  });
+});
+
+
+const NOW_PLAYING_SHAPE =
+  'M 0.05556 0.05556 H 0.94444 V 0.69444 C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444 C 0.23889 0.94444 0.05556 0.82778 0.05556 0.69444 Z';
+
+describe('continuous artwork clip-path morph', () => {
+  const miniPlayerShape = roundedSquarePath(40, 40, 4, 4);
+  const nowPlayingShape = expandedDestinationPath(NOW_PLAYING_SHAPE, 40, 40);
+
+  it('converts the exact Now Playing SVG geometry into the shared path command sequence', () => {
+    expect(nowPlayingShape).not.toBeNull();
+    expect(nowPlayingShape).toContain('M 2.222 2.222 H 37.778');
+    expect(nowPlayingShape).toContain('V 27.778');
+    expect(nowPlayingShape).toContain('C 9.556 37.778 2.222 33.111 2.222 27.778');
+  });
+
+  it('keeps the source and destination masks defined at both endpoints', () => {
+    expect(interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 0)).toBe(miniPlayerShape);
+    expect(interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 1)).toBe(nowPlayingShape);
+    expect(interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 0)).toBe(nowPlayingShape);
+    expect(interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 1)).toBe(miniPlayerShape);
+  });
+
+  it('produces a valid intermediate mask for opening and reverse transitions', () => {
+    expect(nowPlayingShape).not.toBeNull();
+    const openingMidpoint = interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 0.5);
+    const closingMidpoint = interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 0.5);
+
+    expect(openingMidpoint).not.toBeNull();
+    expect(closingMidpoint).toBe(openingMidpoint);
+    expect(openingMidpoint).toContain('C');
+    expect(openingMidpoint).toContain('Z');
+    expect(openingMidpoint).not.toMatch(/NaN|undefined/);
+  });
+
+  it('preserves shape proportions for a non-square destination box', () => {
+    const tallDestination = expandedDestinationPath(NOW_PLAYING_SHAPE, 40, 60);
+    expect(tallDestination).not.toBeNull();
+
+    const midpoint = interpolateClipPathData(miniPlayerShape, tallDestination ?? '', 0.5);
+    expect(midpoint).not.toBeNull();
+    expect(midpoint).toContain('V 43.333');
+    expect(midpoint).not.toMatch(/NaN|undefined/);
+  });
+
+  it('refuses incompatible path commands instead of dropping the clipping mask', () => {
+    expect(interpolateClipPathData('M 0 0 H 40 V 40 Z', miniPlayerShape, 0.5)).toBeNull();
   });
 });
