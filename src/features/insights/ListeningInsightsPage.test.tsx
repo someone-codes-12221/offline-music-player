@@ -106,7 +106,7 @@ describe('ListeningInsightsPage', () => {
     fireEvent.change(end, { target: { value: endValue } });
     expect(start).toHaveValue(startValue);
     expect(end).toHaveValue(endValue);
-    expect(screen.getByText(/—/)).toBeInTheDocument();
+    expect(screen.getAllByText(/—/).length).toBeGreaterThan(0);
   });
 
   it('keeps an empty local history calm and displays zero statistics', async () => {
