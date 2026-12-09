@@ -272,6 +272,9 @@ describe('WebPlaybackService', () => {
     expect(service.getState().durationMs).toBe(0);
     expect(service.getState().positionMs).toBe(0);
 
+    // A real load resets the new resource's currentTime; do not carry the
+    // deliberately stale pre-metadata test position into the new track.
+    audio.currentTime = 0;
     audio.setMetadata(30);
     expect(service.getState().durationMs).toBe(30_000);
     expect(service.getState().positionMs).toBe(0);
