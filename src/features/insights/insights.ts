@@ -176,16 +176,14 @@ function makeYearlyBuckets(start: Date, endExclusive: Date): ListeningChartBucke
   return buckets;
 }
 
-function makeHourlyBuckets(start: Date): ListeningChartBucket[] {
+function makeHourlyBuckets(start: Date, endExclusive: Date): ListeningChartBucket[] {
   const buckets: ListeningChartBucket[] = [];
-  for (let hour = 0; hour < 24; hour += 1) {
-    const bucketStart = new Date(start.getFullYear(), start.getMonth(), start.getDate(), hour);
-    const bucketEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate(), hour + 1);
-    buckets.push(makeBucket(
-      bucketStart,
-      bucketEnd,
-      hour.toString().padStart(2, '0') + ':00',
-    ));
+  const endMs = endExclusive.getTime();
+  for (let cursorMs = start.getTime(); cursorMs < endMs; cursorMs += 3_600_000) {
+    const bucketStart = new Date(cursorMs);
+    const bucketEnd = new Date(Math.min(cursorMs + 3_600_000, endMs));
+    const hour = bucketStart.getHours().toString().padStart(2, '0');
+    buckets.push(makeBucket(bucketStart, bucketEnd, hour + ':00'));
   }
   return buckets;
 }
@@ -205,7 +203,7 @@ function createChartBuckets(
 ): ListeningChartBucket[] {
   if (!bounds.valid) return [];
 
-  if (range === 'today') return makeHourlyBuckets(new Date(bounds.startMs));
+  if (range === 'today') return makeHourlyBuckets(new Date(bounds.startMs), new Date(bounds.endMs));
   if (range === 'week' || range === 'month') return makeDailyBuckets(
     new Date(bounds.startMs),
     new Date(bounds.endMs),
