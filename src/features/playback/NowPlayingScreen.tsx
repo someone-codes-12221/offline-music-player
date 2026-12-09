@@ -63,6 +63,7 @@ export function NowPlayingScreen() {
     ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite)
     : false;
   const activeArtworkId = currentTrack?.artworkId;
+  const hasCurrentTrack = Boolean(currentTrack);
   const palette = activeArtworkId
     ? artworkPalettes[activeArtworkId] ?? DEFAULT_ARTWORK_ACCENT
     : DEFAULT_ARTWORK_ACCENT;
@@ -138,7 +139,7 @@ export function NowPlayingScreen() {
     const path = artworkProgressPathRef.current;
     const svg = path?.ownerSVGElement;
 
-    if (!nowPlayingOpen || !currentTrack || view !== 'playing' || !path || !svg) {
+    if (!nowPlayingOpen || !hasCurrentTrack || view !== 'playing' || !path || !svg) {
       artworkProgressPathLengthRef.current = 0;
       return;
     }
@@ -194,7 +195,7 @@ export function NowPlayingScreen() {
       path.removeAttribute('stroke-dasharray');
       path.removeAttribute('stroke-dashoffset');
     };
-  }, [nowPlayingOpen, currentTrack?.id, activeArtworkId, view]);
+  }, [nowPlayingOpen, hasCurrentTrack, currentTrack?.id, activeArtworkId, view]);
 
   useLayoutEffect(() => {
     const path = artworkProgressPathRef.current;
