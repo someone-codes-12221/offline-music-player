@@ -339,8 +339,7 @@ export function NowPlayingScreen() {
                     className="np-playing-progress__value"
                     d={ARTWORK_PROGRESS_PATH}
                     pathLength={ARTWORK_PROGRESS_MAX}
-                    strokeDasharray={ARTWORK_PROGRESS_MAX}
-                    strokeDashoffset={ARTWORK_PROGRESS_MAX - progress}
+                    strokeDasharray={progress + ' ' + (ARTWORK_PROGRESS_MAX - progress)}
                     stroke="var(--player-artwork-accent)"
                   />
                 </svg>
