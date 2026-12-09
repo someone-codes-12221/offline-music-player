@@ -1,14 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, CalendarDays, Clock3, Disc3, Headphones, Music2, Users } from 'lucide-react';
-import type { PlaybackHistoryEntry } from '../../types/music';
-import { getAllQualifyingListeningHistory } from '../../services/library/database';
 import {
+  Activity, ArrowLeft, CalendarDays, Clock3, Disc3, Headphones, Music2, Users,
+} from 'lucide-react';
+import { Artwork } from '../../components/common/Artwork';
+import { loadAllTrackRecords } from '../../services/library/queries';
+import { getAllQualifyingListeningHistory } from '../../services/library/database';
+import type { LibraryTrack } from '../../types/library';
+import type { PlaybackHistoryEntry } from '../../types/music';
+import {
+  buildMusicRankings,
   calculateListeningInsights,
   formatChartListeningDuration,
   formatListeningDuration,
+  sortRankingItems,
   toDateInputValue,
   type InsightsDateRange,
   type InsightsMetric,
+  type MusicRankingItem,
+  type RankingCategory,
+  type RankingSort,
 } from './insights';
 import './insights.css';
 
@@ -20,6 +30,12 @@ const DATE_FILTERS: Array<{ id: InsightsDateRange; label: string }> = [
   { id: 'year', label: 'This Year' },
   { id: 'custom', label: 'Custom Range' },
 ];
+
+const RANKING_TITLES: Record<RankingCategory, string> = {
+  artists: 'Top Artists',
+  tracks: 'Top Tracks',
+  albums: 'Top Albums',
+};
 
 function localDateOffset(days: number): string {
   const date = new Date();
@@ -36,21 +52,135 @@ function formatDateRange(start: string, end: string): string {
   return first.toLocaleDateString(undefined, options) + ' — ' + last.toLocaleDateString(undefined, options);
 }
 
+function formatPlayCount(value: number): string {
+  return value.toLocaleString() + (value === 1 ? ' play' : ' plays');
+}
+
+interface RankingSectionProps {
+  category: RankingCategory;
+  items: MusicRankingItem[];
+  sort: RankingSort;
+  expanded: boolean;
+  onSortChange: (sort: RankingSort) => void;
+  onViewAll: () => void;
+  onBack: () => void;
+}
+
+function RankingSection({
+  category,
+  items,
+  sort,
+  expanded,
+  onSortChange,
+  onViewAll,
+  onBack,
+}: RankingSectionProps) {
+  const title = RANKING_TITLES[category];
+  const entityLabel = category === 'artists' ? 'artists' : category === 'tracks' ? 'tracks' : 'albums';
+  const visibleItems = expanded ? items : items.slice(0, 5);
+
+  return (
+    <section className={'insights-ranking-section' + (expanded ? ' is-expanded' : '')} aria-label={title}>
+      <div className="insights-ranking-section__heading">
+        <div>
+          <span className="eyebrow">{expanded ? 'COMPLETE LIST' : 'YOUR MOST LISTENED'}</span>
+          <h3>{title}</h3>
+        </div>
+        <div className="insights-ranking-sort" role="group" aria-label={'Sort ' + title + ' by'}>
+          <button
+            type="button"
+            aria-pressed={sort === 'plays'}
+            className={sort === 'plays' ? 'is-active' : ''}
+            onClick={() => onSortChange('plays')}
+          >
+            Play Count
+          </button>
+          <button
+            type="button"
+            aria-pressed={sort === 'time'}
+            className={sort === 'time' ? 'is-active' : ''}
+            onClick={() => onSortChange('time')}
+          >
+            Listening Time
+          </button>
+        </div>
+      </div>
+
+      {expanded ? (
+        <button className="insights-ranking-back" type="button" onClick={onBack}>
+          <ArrowLeft size={14} aria-hidden="true" /> Back to rankings
+        </button>
+      ) : null}
+
+      {visibleItems.length > 0 ? (
+        <ol className="insights-ranking-list">
+          {visibleItems.map((item, index) => (
+            <li className="insights-ranking-row" key={item.key}>
+              <span className="insights-ranking-row__position">{String(index + 1).padStart(2, '0')}</span>
+              <Artwork
+                artworkId={item.artworkId}
+                alt={item.title + ' artwork'}
+                className="insights-ranking-row__art"
+              />
+              <div className="insights-ranking-row__copy">
+                <strong title={item.title}>{item.title}</strong>
+                <span title={item.subtitle}>{item.subtitle}</span>
+              </div>
+              <div className="insights-ranking-row__stats">
+                <strong>{formatPlayCount(item.playCount)}</strong>
+                <span>{formatListeningDuration(item.listeningMs)}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <div className="insights-ranking-empty">
+          <Music2 size={18} aria-hidden="true" />
+          <span>No qualifying {entityLabel} in this period.</span>
+        </div>
+      )}
+
+      {!expanded && items.length > 5 ? (
+        <button
+          className="insights-ranking-view-all"
+          type="button"
+          aria-expanded="false"
+          onClick={onViewAll}
+        >
+          View all {items.length.toLocaleString()} {entityLabel}
+          <span aria-hidden="true">→</span>
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 export function ListeningInsightsPage() {
   const [history, setHistory] = useState<PlaybackHistoryEntry[] | null>(null);
+  const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [range, setRange] = useState<InsightsDateRange>('all');
   const [metric, setMetric] = useState<InsightsMetric>('time');
   const [customStart, setCustomStart] = useState(() => localDateOffset(-6));
   const [customEnd, setCustomEnd] = useState(() => toDateInputValue(new Date()));
   const [now] = useState(() => new Date());
+  const [rankingSorts, setRankingSorts] = useState<Record<RankingCategory, RankingSort>>({
+    artists: 'plays',
+    tracks: 'plays',
+    albums: 'plays',
+  });
+  const [viewAllCategory, setViewAllCategory] = useState<RankingCategory | null>(null);
 
   useEffect(() => {
     let active = true;
-    void getAllQualifyingListeningHistory()
-      .then((entries) => {
+    void Promise.all([
+      getAllQualifyingListeningHistory(),
+      loadAllTrackRecords().catch(() => [] as LibraryTrack[]),
+    ])
+      .then(([entries, tracks]) => {
         if (active) {
           setHistory(entries);
+          setLibraryTracks(tracks);
           setLoadFailed(false);
         }
       })
@@ -64,6 +194,21 @@ export function ListeningInsightsPage() {
     ? null
     : calculateListeningInsights(history, range, now, { start: customStart, end: customEnd }),
   [history, range, now, customStart, customEnd]);
+
+  const rankings = useMemo(() => insights
+    ? buildMusicRankings(insights.filteredHistory, libraryTracks)
+    : { artists: [], tracks: [], albums: [] },
+  [insights, libraryTracks]);
+
+  const sortedRankings = useMemo(() => ({
+    artists: sortRankingItems(rankings.artists, rankingSorts.artists),
+    tracks: sortRankingItems(rankings.tracks, rankingSorts.tracks),
+    albums: sortRankingItems(rankings.albums, rankingSorts.albums),
+  }), [rankings, rankingSorts]);
+
+  const updateRankingSort = (category: RankingCategory, sort: RankingSort) => {
+    setRankingSorts((current) => ({ ...current, [category]: sort }));
+  };
 
   const chartValues = insights?.chartBuckets.map((bucket) => metric === 'time'
     ? bucket.listeningMs
@@ -269,6 +414,55 @@ export function ListeningInsightsPage() {
           )}
         </div>
       </section>
+
+      {viewAllCategory ? (
+        <div className="insights-rankings insights-rankings--expanded">
+          <RankingSection
+            category={viewAllCategory}
+            items={sortedRankings[viewAllCategory]}
+            sort={rankingSorts[viewAllCategory]}
+            expanded
+            onSortChange={(sort) => updateRankingSort(viewAllCategory, sort)}
+            onViewAll={() => undefined}
+            onBack={() => setViewAllCategory(null)}
+          />
+        </div>
+      ) : (
+        <section className="insights-rankings" aria-label="Music rankings">
+          <div className="insights-rankings__intro">
+            <span className="eyebrow">YOUR LISTENING, RANKED</span>
+            <h2>Favourites by the numbers.</h2>
+            <p>Ranked from qualifying sessions in the selected period.</p>
+          </div>
+          <RankingSection
+            category="artists"
+            items={sortedRankings.artists}
+            sort={rankingSorts.artists}
+            expanded={false}
+            onSortChange={(sort) => updateRankingSort('artists', sort)}
+            onViewAll={() => setViewAllCategory('artists')}
+            onBack={() => setViewAllCategory(null)}
+          />
+          <RankingSection
+            category="tracks"
+            items={sortedRankings.tracks}
+            sort={rankingSorts.tracks}
+            expanded={false}
+            onSortChange={(sort) => updateRankingSort('tracks', sort)}
+            onViewAll={() => setViewAllCategory('tracks')}
+            onBack={() => setViewAllCategory(null)}
+          />
+          <RankingSection
+            category="albums"
+            items={sortedRankings.albums}
+            sort={rankingSorts.albums}
+            expanded={false}
+            onSortChange={(sort) => updateRankingSort('albums', sort)}
+            onViewAll={() => setViewAllCategory('albums')}
+            onBack={() => setViewAllCategory(null)}
+          />
+        </section>
+      )}
 
       <footer className="insights-footnote">
         <span className="insights-footnote__dot" aria-hidden="true" />
