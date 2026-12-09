@@ -130,3 +130,10 @@
 **Decision:** Revert Visualizer Studio, animated lyrics and their playback/database integrations. Keep Phase 3 as the current playback foundation; do not introduce replacement playback features.
 
 **Reason:** The product is returning to the stable local-library and browser-playback scope. Existing library, queue, history and resume data must remain intact.
+
+
+## D-029 — Count only qualifying listening sessions
+
+**Decision:** A play is recorded only after the shared browser playback service measures continuous listening equal to at least 75% of a finite, verified media duration. Pause/resume remains one session; seeks, buffering and paused time are not credited. Each replay must qualify independently. Store the qualification timestamp, measured listened duration, total duration and a track metadata snapshot in the existing IndexedDB history store.
+
+**Reason:** Playback starts and seek positions alone do not prove that a track was meaningfully heard. The threshold makes local play counts reliable without adding another playback engine, a new dependency or remote data collection. Existing history rows remain untouched; only qualifying rows contribute to new play counts.
