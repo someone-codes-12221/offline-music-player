@@ -2,7 +2,7 @@ import { deleteDB, openDB } from 'idb';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { LibraryFolder, LibraryTrack } from '../../types/library';
 import {
-  excludeTrack, getListeningHistory, getPreferences, getTrackPlaybackStats, loadLibrarySnapshot, openLibraryDatabase,
+  excludeTrack, getAllQualifyingListeningHistory, getListeningHistory, getPreferences, getTrackPlaybackStats, loadLibrarySnapshot, openLibraryDatabase,
   resetDatabaseConnectionForTests, saveFolder, savePreferences, saveTrack,
   setAlbumFavourite, setArtistFavourite, setTrackFavourite, toggleFolderExcluded,
 } from './database';
@@ -170,6 +170,32 @@ describe('local IndexedDB library', () => {
     expect(await getListeningHistory()).toHaveLength(1);
     expect(await database.get('history', 'legacy-start-event')).toBeDefined();
     expect((await getPreferences()).listeningHistoryVersion).toBe(1);
+  });
+
+  it('loads more than the compact history-list limit for all-time insights', async () => {
+    const database = await openLibraryDatabase();
+    const firstTimestamp = new Date('2026-01-01T00:00:00.000Z').getTime();
+    const events = Array.from({ length: 125 }, (_, index) => ({
+      id: 'qualified-' + index,
+      trackId: track.id,
+      startedAt: new Date(firstTimestamp + index * 60_000).toISOString(),
+      qualifiedAt: new Date(firstTimestamp + index * 60_000 + 1_000).toISOString(),
+      listenedMs: 45_000,
+      totalDurationMs: 60_000,
+      completed: false,
+      title: track.title,
+      artist: track.artist,
+      artistIds: ['artist-north'],
+      album: track.album,
+    }));
+    const transaction = database.transaction('history', 'readwrite');
+    await Promise.all([
+      ...events.map((entry) => transaction.store.put(entry)),
+      transaction.done,
+    ]);
+
+    expect(await getListeningHistory()).toHaveLength(100);
+    expect(await getAllQualifyingListeningHistory()).toHaveLength(125);
   });
 
   it('normalizes duplicate preference IDs before persistence', async () => {
