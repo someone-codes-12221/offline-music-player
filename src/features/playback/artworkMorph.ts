@@ -192,13 +192,13 @@ function roundedSquarePath(width: number, height: number, radiusX: number, radiu
   const k = 0.5522847498;
   const n = formatNumber;
   return [
-    'M ' + n(rx) + ' 0',
-    'H ' + n(width - rx),
-    'C ' + n(width - rx * (1 - k)) + ' 0 ' + n(width) + ' ' + n(ry * (1 - k)) + ' ' + n(width) + ' ' + n(ry),
+    'M 0 0',
+    'H ' + n(width),
+    'C ' + n(width) + ' 0 ' + n(width) + ' 0 ' + n(width) + ' 0',
     'V ' + n(height - ry),
     'C ' + n(width) + ' ' + n(height - ry * (1 - k)) + ' ' + n(width - rx * (1 - k)) + ' ' + n(height) + ' ' + n(width / 2) + ' ' + n(height),
     'C ' + n(width / 2) + ' ' + n(height) + ' ' + n(rx * (1 - k)) + ' ' + n(height) + ' 0 ' + n(height - ry),
-    'C 0 ' + n(height - ry * (1 - k)) + ' ' + n(rx * (1 - k)) + ' 0 ' + n(rx) + ' 0',
+    'C 0 ' + n(height - ry) + ' 0 ' + n(height - ry) + ' 0 ' + n(height - ry),
     'Z',
   ].join(' ');
 }
@@ -298,12 +298,7 @@ function startMorph(
   const flip = calculateFlipTransform(from.rect, to.rect);
   const localWidth = from.rect.width;
   const localHeight = from.rect.height;
-  const startPath = roundedSquarePath(
-    localWidth,
-    localHeight,
-    parseRadius(from.visual.borderTopLeftRadius, localWidth, localHeight).x,
-    parseRadius(from.visual.borderTopLeftRadius, localWidth, localHeight).y,
-  );
+  const startPath = clipPathFor(from, localWidth, localHeight, 1, 1);
   const endPath = clipPathFor(to, localWidth, localHeight, flip.scaleX, flip.scaleY);
   const startImage = measureImageFrame(from.naturalWidth, from.naturalHeight, from.rect, from.visual.objectFit);
   const targetImage = measureImageFrame(from.naturalWidth, from.naturalHeight, to.rect, to.visual.objectFit);
