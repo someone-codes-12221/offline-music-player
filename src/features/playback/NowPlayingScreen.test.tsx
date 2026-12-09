@@ -62,6 +62,7 @@ const state: PlaybackState = {
 
 const closeNowPlaying = vi.fn();
 const service = {
+  getPlaybackProgress: vi.fn(() => state.positionMs / state.durationMs),
   setShuffleMode: vi.fn(),
   setRepeatMode: vi.fn(),
   setPlaybackRate: vi.fn(),
@@ -124,6 +125,34 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByRole('button', { name: 'Previous track' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next track' })).toBeInTheDocument();
+  });
+
+  it('uses live audio progress for the artwork outline without changing the seek bar', () => {
+    const getPlaybackProgress = vi.fn(() => 0.4);
+    mockedUsePlayback.mockReturnValue({
+      service: { ...service, getPlaybackProgress } as unknown as ReturnType<typeof usePlayback>['service'],
+      state,
+      currentTrack: track,
+      queueTracks: [track],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+
+    render(<NowPlayingScreen />);
+
+    const artworkProgress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
+    expect(getPlaybackProgress).toHaveBeenCalledOnce();
+    expect(artworkProgress).toHaveAttribute('aria-valuenow', '40');
+    expect(artworkProgress.querySelector('.np-playing-progress__value'))
+      .toHaveAttribute('stroke-dashoffset', '60');
+
+    // The horizontal seek bar continues to use the existing playback-state timeline.
+    expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('12000');
+    expect(screen.getByRole('dialog', { name: 'Now playing' }).style
+      .getPropertyValue('--timeline-progress')).toBe(((12_000 / 180_000) * 100) + '%');
   });
 
   it('keeps advanced settings out of the main player until requested', () => {
