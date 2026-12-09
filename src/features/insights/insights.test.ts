@@ -188,20 +188,23 @@ describe('music ranking aggregation', () => {
     rankingTrack('track-a', 'Daylight', 'North Window', 'artist-north', 'Signal Studies', 'album-signal', 'art-a'),
     rankingTrack('track-b', 'Rain Map', 'Amber Field', 'artist-amber', 'Signal Studies', 'album-signal', 'art-b'),
     rankingTrack('track-c', 'Quiet Room', 'Amber Field', 'artist-amber', 'After Hours', 'album-after', 'art-c'),
+    rankingTrack('track-d', 'Long Form', 'Cobalt Lines', 'artist-cobalt', 'Longform', 'album-longform', 'art-d'),
   ];
   const rankingHistory = [
     rankingEvent('a-1', 'track-a', 'North Window', ['artist-north'], 'Signal Studies', 90_000),
     rankingEvent('a-2', 'track-a', 'North Window', ['artist-north'], 'Signal Studies', 100_000),
+    rankingEvent('a-3', 'track-a', 'North Window', ['artist-north'], 'Signal Studies', 40_000),
     rankingEvent('b-1', 'track-b', 'Amber Field', ['artist-amber'], 'Signal Studies', 180_000),
     rankingEvent('c-1', 'track-c', 'Amber Field', ['artist-amber'], 'After Hours', 240_000),
+    rankingEvent('d-1', 'track-d', 'Cobalt Lines', ['artist-cobalt'], 'Longform', 600_000),
   ];
 
   it('counts qualifying sessions and listening time across tracks for artists and albums', () => {
     const rankings = buildMusicRankings(rankingHistory, libraryTracks);
     expect(rankings.artists.find((item) => item.key === 'id:artist-north')).toMatchObject({
       title: 'North Window',
-      playCount: 2,
-      listeningMs: 190_000,
+      playCount: 3,
+      listeningMs: 230_000,
       subtitle: '1 track',
     });
     expect(rankings.artists.find((item) => item.key === 'id:artist-amber')).toMatchObject({
@@ -211,8 +214,8 @@ describe('music ranking aggregation', () => {
     });
     expect(rankings.albums.find((item) => item.key === 'id:album-signal')).toMatchObject({
       title: 'Signal Studies',
-      playCount: 3,
-      listeningMs: 370_000,
+      playCount: 4,
+      listeningMs: 410_000,
       artworkId: 'art-a',
     });
     expect(rankings.tracks.find((item) => item.key === 'track-a')).toMatchObject({
@@ -226,8 +229,11 @@ describe('music ranking aggregation', () => {
   it('switches independently between play-count and listening-time order', () => {
     const rankings = buildMusicRankings(rankingHistory, libraryTracks);
     expect(rankings.tracks[0]?.key).toBe('track-a');
-    expect(sortRankingItems(rankings.tracks, 'time')[0]?.key).toBe('track-c');
-    expect(sortRankingItems(rankings.albums, 'time')[0]?.key).toBe('id:album-after');
+    expect(sortRankingItems(rankings.tracks, 'time')[0]?.key).toBe('track-d');
+    expect(sortRankingItems(rankings.artists, 'plays')[0]?.key).toBe('id:artist-north');
+    expect(sortRankingItems(rankings.artists, 'time')[0]?.key).toBe('id:artist-amber');
+    expect(sortRankingItems(rankings.albums, 'plays')[0]?.key).toBe('id:album-signal');
+    expect(sortRankingItems(rankings.albums, 'time')[0]?.key).toBe('id:album-longform');
   });
 
   it('uses deterministic name and key tie-breakers for equal statistics', () => {
