@@ -226,12 +226,15 @@ function createChartBuckets(
   }
 
   if (entries.length === 0) return [];
-  const eventTimes = entries
-    .map((entry) => Date.parse(entry.qualifiedAt ?? entry.startedAt))
-    .filter(Number.isFinite);
-  if (eventTimes.length === 0) return [];
-  const earliestTime = eventTimes.reduce((minimum, value) => Math.min(minimum, value), Number.POSITIVE_INFINITY);
-  const latestTime = eventTimes.reduce((maximum, value) => Math.max(maximum, value), now.getTime());
+  let earliestTime = Number.POSITIVE_INFINITY;
+  let latestTime = now.getTime();
+  for (const entry of entries) {
+    const timestamp = Date.parse(entry.qualifiedAt ?? entry.startedAt);
+    if (!Number.isFinite(timestamp)) continue;
+    earliestTime = Math.min(earliestTime, timestamp);
+    latestTime = Math.max(latestTime, timestamp);
+  }
+  if (!Number.isFinite(earliestTime)) return [];
   const earliest = new Date(earliestTime);
   const latest = new Date(latestTime);
   const monthSpan = (latest.getFullYear() - earliest.getFullYear()) * 12
@@ -240,6 +243,23 @@ function createChartBuckets(
   return monthSpan > 36
     ? makeYearlyBuckets(earliest, end)
     : makeMonthlyBuckets(earliest, end);
+}
+
+function findChartBucket(
+  buckets: ListeningChartBucket[],
+  timestamp: number,
+): ListeningChartBucket | undefined {
+  let low = 0;
+  let high = buckets.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const bucket = buckets[middle];
+    if (!bucket) return undefined;
+    if (timestamp < bucket.startMs) high = middle - 1;
+    else if (timestamp >= bucket.endMs) low = middle + 1;
+    else return bucket;
+  }
+  return undefined;
 }
 
 function normalise(value: string): string {
@@ -303,7 +323,7 @@ export function calculateListeningInsights(
   const chartBuckets = createChartBuckets(filtered, range, now, custom, bounds);
   for (const entry of filtered) {
     const timestamp = Date.parse(entry.qualifiedAt ?? entry.startedAt);
-    const bucket = chartBuckets.find((candidate) => timestamp >= candidate.startMs && timestamp < candidate.endMs);
+    const bucket = findChartBucket(chartBuckets, timestamp);
     if (bucket) {
       bucket.tracksPlayed += 1;
       if (Number.isFinite(entry.listenedMs) && entry.listenedMs > 0) {
