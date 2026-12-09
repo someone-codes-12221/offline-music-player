@@ -1033,8 +1033,7 @@ primary overlay css.np-playing-track {
   .np-album-hero { width: min(58vw, 220px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .np-view-switch button,
-  reduced motion selector
+  .np-view-switch button { transition: none; }
 }
 
 /* Now Playing layout and artwork-derived timeline polish. */
