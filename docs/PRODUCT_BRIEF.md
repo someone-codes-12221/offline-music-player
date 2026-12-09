@@ -78,3 +78,12 @@ The Visualizer Studio and animated-lyrics experiment was reverted. These feature
 A play is counted only after continuous, actually played media time reaches 75% of the active audio resource's verified duration. Pausing and resuming keeps one session; seeking, buffering and paused time do not add listened time. A replay is a new session and must qualify independently. Unknown, non-finite or non-positive durations are not counted.
 
 Each qualifying record stores the local track ID, a metadata snapshot, session start and qualification timestamps, measured listened duration, verified total duration and completion state. Records remain on-device indefinitely. There is no automatic history cleanup, cloud sync or remote analytics. Existing legacy history rows are retained, but only threshold-qualified rows contribute to listening history and play-count statistics.
+
+
+## Phase 5.2 — Listening Insights
+
+Listening Insights is a dedicated page opened from the existing hamburger navigation panel. It is not a bottom-navigation category and does not change the Home screen.
+
+The page reads all qualifying Phase 5.1 listening-session records from the existing local IndexedDB history store. Its overview reports total qualifying listening time, qualifying sessions, unique artists and unique albums. Date filters (All Time, Today, This Week, This Month, This Year and Custom Range) apply to every overview value and the activity chart. The chart can show either measured listening time or qualifying track sessions without changing the selected date range.
+
+All date boundaries use the device's local calendar. Custom ranges include both selected dates. Empty history and empty periods show deliberate zero values and a calm empty state. No separate analytics events, remote tracking, rankings, Top Artists, Top Tracks, Top Albums or Recently Played section are added in this phase.
