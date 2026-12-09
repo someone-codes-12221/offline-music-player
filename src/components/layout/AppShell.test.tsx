@@ -82,7 +82,7 @@ describe('AppShell mini-player dock', () => {
 
     const quickNavigation = screen.getByRole('navigation', { name: 'Quick navigation' });
     const insightsLink = within(quickNavigation).getByRole('link', { name: 'Listening Insights' });
-    expect(insightsLink).toHaveAttribute('href', '#/insights');
+    expect(insightsLink).toHaveAttribute('href', '/insights');
     expect(container.querySelector('.bottom-navigation')?.textContent).not.toContain('Listening Insights');
 
     fireEvent.click(insightsLink);
