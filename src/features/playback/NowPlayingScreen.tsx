@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowDown, AudioLines, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
   Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
   Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
+import { beginPendingArtworkMorph, closeNowPlayingWithMorph } from './artworkMorph';
 import { ArtworkProgressCanvas } from './ArtworkProgressCanvas';
 import { loadLibrarySnapshot, setTrackFavourite } from '../../services/library/database';
 import { usePlayback } from './PlaybackContext';
@@ -64,6 +65,10 @@ export function NowPlayingScreen() {
   const palette = activeArtworkId
     ? artworkPalettes[activeArtworkId] ?? DEFAULT_ARTWORK_ACCENT
     : DEFAULT_ARTWORK_ACCENT;
+
+  useLayoutEffect(() => {
+    if (nowPlayingOpen && currentTrack) beginPendingArtworkMorph(currentTrack.id);
+  }, [nowPlayingOpen, currentTrack?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -178,7 +183,7 @@ export function NowPlayingScreen() {
           <button
             type="button"
             className="playback-icon-button"
-            onClick={closeNowPlaying}
+            onClick={() => closeNowPlayingWithMorph(currentTrack.id, closeNowPlaying)}
             aria-label="Close now playing"
           >
             <ArrowDown size={21} />

@@ -1,0 +1,500 @@
+interface ArtworkRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface ArtworkVisual {
+  border: string;
+  borderRadius: string;
+  borderTopLeftRadius: string;
+  boxShadow: string;
+  backgroundColor: string;
+  objectFit: string;
+  clipPathData?: string;
+}
+
+interface ArtworkTarget {
+  element: HTMLElement;
+  rect: ArtworkRect;
+  visual: ArtworkVisual;
+}
+
+interface ArtworkSource extends ArtworkTarget {
+  src: string;
+  naturalWidth: number;
+  naturalHeight: number;
+}
+
+interface PendingOpen {
+  trackId: string;
+  source: ArtworkSource;
+  version: number;
+}
+
+interface ActiveTransition {
+  token: number;
+  direction: 'open' | 'close';
+  overlay: HTMLDivElement;
+  animations: Animation[];
+  restoreVisibility: Array<() => void>;
+  resizeHandler: () => void;
+  onClose?: () => void;
+}
+
+interface ImageFrame {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+const MORPH_DURATION = 640;
+const MORPH_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const SUPPORTING_UI_SELECTOR = [
+  '.now-playing-header',
+  '.np-playing-track',
+  '.np-playing-timeline',
+  '.np-playing-controls',
+  '.now-playing-utility-actions',
+  '.np-album-view .np-album-hero__copy',
+  '.np-album-view .np-tracklist-heading',
+  '.np-album-view .np-tracklist',
+  '.np-album-view .np-album-controls',
+  '.np-album-view .np-album-footer-actions',
+].join(', ');
+
+let pendingOpen: PendingOpen | null = null;
+let pendingVersion = 0;
+let activeAttemptVersion: number | null = null;
+let activeTransition: ActiveTransition | null = null;
+let transitionToken = 0;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function formatNumber(value: number): string {
+  return String(Number(value.toFixed(3)));
+}
+
+function readRect(element: HTMLElement): ArtworkRect | null {
+  const rect = element.getBoundingClientRect();
+  if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+}
+
+function readObjectFit(surface: HTMLElement): string {
+  const image = surface.querySelector('img');
+  if (image) return window.getComputedStyle(image).objectFit || 'cover';
+  return surface.classList.contains('np-playing-artwork') ||
+    surface.classList.contains('np-album-artwork') ? 'contain' : 'cover';
+}
+
+function readClipPath(element: HTMLElement): string | undefined {
+  return element.querySelector<SVGPathElement>('.np-playing-artwork-defs path')?.getAttribute('d') ?? undefined;
+}
+
+function captureTarget(element: HTMLElement, surface: HTMLElement): ArtworkTarget | null {
+  const rect = readRect(element);
+  if (!rect || !element.isConnected || !surface.isConnected) return null;
+  const style = window.getComputedStyle(surface);
+  return {
+    element,
+    rect,
+    visual: {
+      border: style.border,
+      borderRadius: style.borderRadius,
+      borderTopLeftRadius: style.borderTopLeftRadius || style.borderRadius,
+      boxShadow: style.boxShadow,
+      backgroundColor: style.backgroundColor,
+      objectFit: readObjectFit(surface),
+      clipPathData: readClipPath(element),
+    },
+  };
+}
+
+function captureSource(element: HTMLElement, surface: HTMLElement): ArtworkSource | null {
+  const target = captureTarget(element, surface);
+  const image = surface.querySelector<HTMLImageElement>('img');
+  if (!target || !image || !image.src || image.naturalWidth <= 0 || image.naturalHeight <= 0) return null;
+  return {
+    ...target,
+    src: image.currentSrc || image.src,
+    naturalWidth: image.naturalWidth,
+    naturalHeight: image.naturalHeight,
+    visual: { ...target.visual, objectFit: window.getComputedStyle(image).objectFit || target.visual.objectFit },
+  };
+}
+
+function hideElement(element: HTMLElement): () => void {
+  const previous = element.style.visibility;
+  element.style.visibility = 'hidden';
+  return () => {
+    if (element.isConnected) element.style.visibility = previous;
+  };
+}
+
+function cleanupTransition(current: ActiveTransition): void {
+  if (activeTransition !== current) return;
+  activeTransition = null;
+  current.animations.forEach((animation) => animation.cancel());
+  window.removeEventListener('resize', current.resizeHandler);
+  current.restoreVisibility.forEach((restore) => restore());
+  current.overlay.remove();
+}
+
+function cancelActiveTransition(): void {
+  const current = activeTransition;
+  if (current) cleanupTransition(current);
+}
+
+export function calculateFlipTransform(from: ArtworkRect, to: ArtworkRect): {
+  from: string;
+  to: string;
+  scaleX: number;
+  scaleY: number;
+} {
+  const scaleX = to.width / from.width;
+  const scaleY = to.height / from.height;
+  return {
+    from: 'translate(0px, 0px) scale(1, 1)',
+    to: 'translate(' + formatNumber(to.left - from.left) + 'px, ' +
+      formatNumber(to.top - from.top) + 'px) scale(' +
+      formatNumber(scaleX) + ', ' + formatNumber(scaleY) + ')',
+    scaleX,
+    scaleY,
+  };
+}
+
+function parseRadius(value: string, width: number, height: number): { x: number; y: number } {
+  const parts = value.trim().split(/\s+/);
+  const read = (part: string | undefined, size: number) => {
+    if (!part) return 0;
+    const number = Number.parseFloat(part);
+    if (!Number.isFinite(number)) return 0;
+    return part.endsWith('%') ? number * size / 100 : number;
+  };
+  return {
+    x: Math.max(0, read(parts[0], width)),
+    y: Math.max(0, read(parts[1] || parts[0], height)),
+  };
+}
+
+function roundedSquarePath(width: number, height: number, radiusX: number, radiusY: number): string {
+  const rx = Math.min(Math.max(radiusX, 0), width / 2);
+  const ry = Math.min(Math.max(radiusY, 0), height / 2);
+  const k = 0.5522847498;
+  const n = formatNumber;
+  return [
+    'M ' + n(rx) + ' 0',
+    'H ' + n(width - rx),
+    'C ' + n(width - rx * (1 - k)) + ' 0 ' + n(width) + ' ' + n(ry * (1 - k)) + ' ' + n(width) + ' ' + n(ry),
+    'V ' + n(height - ry),
+    'C ' + n(width) + ' ' + n(height - ry * (1 - k)) + ' ' + n(width - rx * (1 - k)) + ' ' + n(height) + ' ' + n(width / 2) + ' ' + n(height),
+    'C ' + n(width / 2) + ' ' + n(height) + ' ' + n(rx * (1 - k)) + ' ' + n(height) + ' 0 ' + n(height - ry),
+    'C 0 ' + n(height - ry * (1 - k)) + ' ' + n(rx * (1 - k)) + ' 0 ' + n(rx) + ' 0',
+    'Z',
+  ].join(' ');
+}
+
+function expandedDestinationPath(pathData: string, width: number, height: number): string | null {
+  const values = pathData.match(/[-+]?(?:\d*\.?\d+)/g)?.map(Number);
+  if (!values || values.length !== 16) return null;
+  const [x0, y0, x1, y1, c1x, c1y, c2x, c2y, end1x, end1y, c3x, c3y, c4x, c4y, end2x, end2y] = values;
+  const x = (value: number) => formatNumber(value * width);
+  const y = (value: number) => formatNumber(value * height);
+  return [
+    'M ' + x(x0) + ' ' + y(y0),
+    'H ' + x(x1),
+    'C ' + x(x1) + ' ' + y(y0) + ' ' + x(x1) + ' ' + y(y0) + ' ' + x(x1) + ' ' + y(y0),
+    'V ' + y(y1),
+    'C ' + x(c1x) + ' ' + y(c1y) + ' ' + x(c2x) + ' ' + y(c2y) + ' ' + x(end1x) + ' ' + y(end1y),
+    'C ' + x(c3x) + ' ' + y(c3y) + ' ' + x(c4x) + ' ' + y(c4y) + ' ' + x(end2x) + ' ' + y(end2y),
+    'C ' + x(x0) + ' ' + y(y0) + ' ' + x(x0) + ' ' + y(y0) + ' ' + x(x0) + ' ' + y(y0),
+    'Z',
+  ].join(' ');
+}
+
+function clipPathFor(target: ArtworkTarget, width: number, height: number, scaleX: number, scaleY: number): string {
+  if (target.visual.clipPathData) {
+    const path = expandedDestinationPath(target.visual.clipPathData, width, height);
+    if (path) return path;
+  }
+  const radius = parseRadius(target.visual.borderTopLeftRadius, target.rect.width, target.rect.height);
+  return roundedSquarePath(width, height, radius.x / scaleX, radius.y / scaleY);
+}
+
+function measureImageFrame(naturalWidth: number, naturalHeight: number, rect: ArtworkRect, fit: string): ImageFrame {
+  const scale = fit === 'contain' || fit === 'scale-down'
+    ? Math.min(rect.width / naturalWidth, rect.height / naturalHeight)
+    : Math.max(rect.width / naturalWidth, rect.height / naturalHeight);
+  const width = naturalWidth * scale;
+  const height = naturalHeight * scale;
+  return { left: (rect.width - width) / 2, top: (rect.height - height) / 2, width, height };
+}
+
+function animateSupportingUi(screen: HTMLElement, direction: 'open' | 'close', animations: Animation[]): void {
+  const elements = Array.from(screen.querySelectorAll<HTMLElement>(SUPPORTING_UI_SELECTOR));
+  elements.forEach((element) => {
+    const opacity = Number.parseFloat(window.getComputedStyle(element).opacity);
+    const frames: Keyframe[] = direction === 'open'
+      ? [{ opacity: 0, transform: 'translateY(9px)' }, { opacity: 1, transform: 'translateY(0px)' }]
+      : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0, transform: 'translateY(7px)' }];
+    try {
+      animations.push(element.animate(frames, {
+        duration: direction === 'open' ? 470 : 390,
+        delay: direction === 'open' ? 70 : 0,
+        easing: direction === 'open' ? MORPH_EASING : 'cubic-bezier(0.4, 0, 1, 1)',
+        fill: 'both',
+      }));
+    } catch {
+      // The artwork transition remains usable if an individual UI animation is unsupported.
+    }
+  });
+}
+
+function finishTransition(token: number): void {
+  const current = activeTransition;
+  if (!current || current.token !== token) return;
+
+  if (current.direction === 'open') {
+    cleanupTransition(current);
+    return;
+  }
+
+  current.onClose?.();
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => cleanupTransition(current));
+  });
+}
+
+function finishForResize(token: number): void {
+  const current = activeTransition;
+  if (!current || current.token !== token) return;
+  if (current.direction === 'close') current.onClose?.();
+  cleanupTransition(current);
+}
+
+function startMorph(
+  direction: 'open' | 'close',
+  from: ArtworkSource,
+  to: ArtworkTarget,
+  screen: HTMLElement,
+  onClose?: () => void,
+): void {
+  const overlay = document.createElement('div');
+  const image = document.createElement('img');
+  if (typeof overlay.animate !== 'function' || typeof screen.animate !== 'function') {
+    onClose?.();
+    return;
+  }
+
+  const flip = calculateFlipTransform(from.rect, to.rect);
+  const localWidth = from.rect.width;
+  const localHeight = from.rect.height;
+  const startPath = roundedSquarePath(
+    localWidth,
+    localHeight,
+    parseRadius(from.visual.borderTopLeftRadius, localWidth, localHeight).x,
+    parseRadius(from.visual.borderTopLeftRadius, localWidth, localHeight).y,
+  );
+  const endPath = clipPathFor(to, localWidth, localHeight, flip.scaleX, flip.scaleY);
+  const startImage = measureImageFrame(from.naturalWidth, from.naturalHeight, from.rect, from.visual.objectFit);
+  const targetImage = measureImageFrame(from.naturalWidth, from.naturalHeight, to.rect, to.visual.objectFit);
+  const endImage = {
+    left: targetImage.left / flip.scaleX,
+    top: targetImage.top / flip.scaleY,
+    width: targetImage.width / flip.scaleX,
+    height: targetImage.height / flip.scaleY,
+  };
+
+  overlay.setAttribute('aria-hidden', 'true');
+  Object.assign(overlay.style, {
+    position: 'fixed',
+    left: from.rect.left + 'px',
+    top: from.rect.top + 'px',
+    width: localWidth + 'px',
+    height: localHeight + 'px',
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    padding: '0',
+    margin: '0',
+    zIndex: '10001',
+    pointerEvents: 'none',
+    transformOrigin: 'top left',
+    transform: flip.from,
+    willChange: 'transform, clip-path',
+    border: from.visual.border,
+    borderRadius: from.visual.borderRadius,
+    boxShadow: from.visual.boxShadow,
+    backgroundColor: from.visual.backgroundColor,
+  });
+
+  image.alt = '';
+  image.draggable = false;
+  image.decoding = 'async';
+  image.src = from.src;
+  Object.assign(image.style, {
+    position: 'absolute',
+    display: 'block',
+    maxWidth: 'none',
+    maxHeight: 'none',
+    left: startImage.left + 'px',
+    top: startImage.top + 'px',
+    width: startImage.width + 'px',
+    height: startImage.height + 'px',
+    objectFit: 'fill',
+    pointerEvents: 'none',
+  });
+  overlay.appendChild(image);
+
+  const startClip = 'path("' + startPath + '")';
+  const endClip = 'path("' + endPath + '")';
+  const supportsPathMorph = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
+    CSS.supports('clip-path', startClip) && CSS.supports('clip-path', endClip);
+  if (supportsPathMorph) overlay.style.clipPath = startClip;
+  document.body.appendChild(overlay);
+
+  const restoreVisibility = [hideElement(from.element), hideElement(to.element)];
+  const token = ++transitionToken;
+  const current: ActiveTransition = {
+    token,
+    direction,
+    overlay,
+    animations: [],
+    restoreVisibility,
+    resizeHandler: () => finishForResize(token),
+    onClose,
+  };
+  activeTransition = current;
+
+  try {
+    const opacity = Number.parseFloat(window.getComputedStyle(screen).opacity);
+    current.animations.push(screen.animate(
+      direction === 'open'
+        ? [{ opacity: Number.isFinite(opacity) ? opacity : 0 }, { opacity: 1 }]
+        : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0 }],
+      { duration: MORPH_DURATION, easing: MORPH_EASING, fill: 'both' },
+    ));
+    current.animations.push(image.animate(
+      [
+        { left: startImage.left + 'px', top: startImage.top + 'px', width: startImage.width + 'px', height: startImage.height + 'px' },
+        { left: endImage.left + 'px', top: endImage.top + 'px', width: endImage.width + 'px', height: endImage.height + 'px' },
+      ],
+      { duration: MORPH_DURATION, easing: MORPH_EASING, fill: 'both' },
+    ));
+
+    const artworkFrames: Keyframe[] = supportsPathMorph
+      ? [
+          { transform: flip.from, clipPath: startClip, border: from.visual.border, borderRadius: from.visual.borderRadius, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
+          { transform: flip.to, clipPath: endClip, border: to.visual.border, borderRadius: to.visual.borderRadius, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
+        ]
+      : [
+          { transform: flip.from, borderRadius: from.visual.borderRadius, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
+          { transform: flip.to, borderRadius: to.visual.borderRadius, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
+        ];
+    const artworkAnimation = overlay.animate(artworkFrames, {
+      duration: MORPH_DURATION,
+      easing: MORPH_EASING,
+      fill: 'both',
+    });
+    current.animations.push(artworkAnimation);
+    animateSupportingUi(screen, direction, current.animations);
+    artworkAnimation.onfinish = () => finishTransition(token);
+    window.addEventListener('resize', current.resizeHandler, { once: true });
+  } catch {
+    if (direction === 'close') onClose?.();
+    cleanupTransition(current);
+  }
+}
+
+export function openNowPlayingWithMorph(trackId: string, onOpen: () => void): void {
+  if (activeTransition?.direction === 'open') return;
+  cancelActiveTransition();
+  pendingOpen = null;
+  pendingVersion += 1;
+  activeAttemptVersion = null;
+
+  if (!prefersReducedMotion()) {
+    const miniArtwork = document.querySelector<HTMLElement>('.mini-player__artwork');
+    const miniButton = miniArtwork?.closest<HTMLElement>('.mini-player__open');
+    if (miniArtwork && miniButton?.dataset.trackId === trackId) {
+      const source = captureSource(miniArtwork, miniArtwork);
+      if (source) pendingOpen = { trackId, source, version: pendingVersion };
+    }
+  }
+  onOpen();
+}
+
+export function beginPendingArtworkMorph(trackId: string): void {
+  const pending = pendingOpen;
+  if (!pending || pending.trackId !== trackId || prefersReducedMotion()) return;
+  if (activeAttemptVersion === pending.version) return;
+  activeAttemptVersion = pending.version;
+
+  const attempt = (framesRemaining: number) => {
+    if (pendingOpen !== pending || pending.version !== pendingVersion) return;
+    const screen = document.querySelector<HTMLElement>('.now-playing-overlay');
+    const destination = document.querySelector<HTMLElement>('.np-playing-artwork-wrap');
+    const surface = destination?.querySelector<HTMLElement>('.np-playing-artwork');
+    const target = screen && destination && surface ? captureTarget(destination, surface) : null;
+
+    if (screen && target) {
+      pendingOpen = null;
+      pendingVersion += 1;
+      activeAttemptVersion = null;
+      startMorph('open', pending.source, target, screen);
+      return;
+    }
+
+    if (framesRemaining > 0) {
+      window.requestAnimationFrame(() => attempt(framesRemaining - 1));
+      return;
+    }
+
+    pendingOpen = null;
+    pendingVersion += 1;
+    activeAttemptVersion = null;
+  };
+
+  attempt(12);
+}
+
+export function closeNowPlayingWithMorph(trackId: string, onClose: () => void): void {
+  if (activeTransition?.direction === 'close') return;
+  if (activeTransition?.direction === 'open') cancelActiveTransition();
+
+  pendingOpen = null;
+  pendingVersion += 1;
+  activeAttemptVersion = null;
+
+  if (prefersReducedMotion()) {
+    onClose();
+    return;
+  }
+
+  const screen = document.querySelector<HTMLElement>('.now-playing-overlay');
+  const source = document.querySelector<HTMLElement>('.np-playing-artwork-wrap, .np-album-hero');
+  const surface = source?.querySelector<HTMLElement>('.np-playing-artwork, .np-album-artwork');
+  const destination = document.querySelector<HTMLElement>('.mini-player__artwork');
+  const miniButton = destination?.closest<HTMLElement>('.mini-player__open');
+
+  if (!screen || !source || !surface || !destination || miniButton?.dataset.trackId !== trackId) {
+    onClose();
+    return;
+  }
+
+  const from = captureSource(source, surface);
+  const to = captureTarget(destination, destination);
+  if (!from || !to) {
+    onClose();
+    return;
+  }
+  startMorph('close', from, to, screen, onClose);
+}

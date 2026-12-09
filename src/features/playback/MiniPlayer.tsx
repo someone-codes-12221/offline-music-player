@@ -1,5 +1,6 @@
 import { Pause, Play } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
+import { openNowPlayingWithMorph } from './artworkMorph';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
 import type { PlaybackService } from '../../services/playback/PlaybackService';
@@ -17,7 +18,7 @@ export function MiniPlayer({ track, state, service, onOpen }: MiniPlayerProps) {
 
   return (
     <aside className="mini-player" aria-label="Now playing">
-      <button className="mini-player__open" type="button" onClick={onOpen} aria-label={'Open now playing: ' + track.title}>
+      <button className="mini-player__open" type="button" data-track-id={track.id} onClick={() => openNowPlayingWithMorph(track.id, onOpen)} aria-label={'Open now playing: ' + track.title}>
         <Artwork artworkId={track.artworkId} alt="" className="mini-player__artwork" />
         <span className="mini-player__metadata">
           <strong className="mini-player__title">{track.title}</strong>
