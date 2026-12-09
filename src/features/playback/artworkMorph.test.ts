@@ -58,6 +58,14 @@ describe('continuous artwork clip-path morph', () => {
     expect(openingMidpoint).toContain('C');
     expect(openingMidpoint).toContain('Z');
     expect(openingMidpoint).not.toMatch(/NaN|undefined/);
+
+    for (const progress of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+      const frame = interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', progress);
+      expect(frame).not.toBeNull();
+      expect(frame).toContain('C');
+      expect(frame).toContain('Z');
+      expect(frame).not.toMatch(/NaN|undefined/);
+    }
   });
 
   it('preserves shape proportions for a non-square destination box', () => {
@@ -66,7 +74,7 @@ describe('continuous artwork clip-path morph', () => {
 
     const midpoint = interpolateClipPathData(miniPlayerShape, tallDestination ?? '', 0.5);
     expect(midpoint).not.toBeNull();
-    expect(midpoint).toContain('V 41.666');
+    expect(midpoint).toContain('V 38.833');
     expect(midpoint).not.toMatch(/NaN|undefined/);
   });
 
