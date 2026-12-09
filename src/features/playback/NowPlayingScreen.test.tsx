@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
 import type { PlaybackState } from '../../types/music';
 import { usePlayback } from './PlaybackContext';
@@ -14,31 +14,6 @@ vi.mock('./artworkAccent', () => ({
 
 const mockedUsePlayback = vi.mocked(usePlayback);
 const mockedGetArtworkAccent = vi.mocked(getArtworkAccent);
-const originalGetTotalLengthDescriptor = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'getTotalLength');
-
-let measuredPathLength = 720;
-const mockedGetTotalLength = vi.fn(() => measuredPathLength);
-const resizeObservers: Array<{ observedElements: Element[]; trigger: () => void }> = [];
-
-class TestResizeObserver {
-  private callback: ResizeObserverCallback;
-  observedElements: Element[] = [];
-
-  constructor(callback: ResizeObserverCallback) {
-    this.callback = callback;
-    resizeObservers.push({
-      observedElements: this.observedElements,
-      trigger: () => this.callback([], this as unknown as ResizeObserver),
-    });
-  }
-
-  observe(target: Element) {
-    this.observedElements.push(target);
-  }
-
-  unobserve() {}
-  disconnect() {}
-}
 const track = {
   id: 'now-track',
   uri: 'local-library://now-track',
@@ -119,14 +94,6 @@ const options = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  measuredPathLength = 720;
-  mockedGetTotalLength.mockImplementation(() => measuredPathLength);
-  Object.defineProperty(SVGElement.prototype, 'getTotalLength', {
-    configurable: true,
-    value: mockedGetTotalLength,
-  });
-  resizeObservers.length = 0;
-  vi.stubGlobal('ResizeObserver', TestResizeObserver);
   mockedGetArtworkAccent.mockResolvedValue(DEFAULT_ARTWORK_ACCENT);
   mockedUsePlayback.mockReturnValue({
     service: service as unknown as ReturnType<typeof usePlayback>['service'],
@@ -141,166 +108,21 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  if (originalGetTotalLengthDescriptor) {
-    Object.defineProperty(SVGElement.prototype, 'getTotalLength', originalGetTotalLengthDescriptor);
-  } else {
-    Reflect.deleteProperty(SVGElement.prototype, 'getTotalLength');
-  }
-});
-
 describe('NowPlayingScreen', () => {
-  it('shows the expanded player with real track details, curved progress and transport controls', () => {
+  it('shows the expanded player with real track details and transport controls', () => {
     render(<NowPlayingScreen />);
 
     expect(screen.getByRole('dialog', { name: 'Now playing' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'A Quiet Signal' })).toBeInTheDocument();
     expect(screen.getByText('North Window')).toBeInTheDocument();
     expect(screen.getByText('Night Studies')).toBeInTheDocument();
-    const artworkProgress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
-    expect(artworkProgress).toHaveAttribute('aria-valuenow', '6.666666666666667');
-    expect(artworkProgress.parentElement?.querySelector('.np-playing-artwork__time')).toBeNull();
+    expect(screen.getByRole('img', { name: 'A Quiet Signal album artwork' }).parentElement?.querySelector('.np-playing-artwork__time')).toBeNull();
     expect(screen.getByText('0:12')).toBeInTheDocument();
     expect(screen.getByText('3:00')).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Track position' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Previous track' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next track' })).toBeInTheDocument();
-  });
-
-  it.each([
-    [0, 0],
-    [45_000, 25],
-    [90_000, 50],
-    [108_000, 60],
-    [135_000, 75],
-    [180_000, 100],
-  ])('maps %s ms of playback to exactly %s percent on both progress indicators', (positionMs, percent) => {
-    mockedUsePlayback.mockReturnValue({
-      service: service as unknown as ReturnType<typeof usePlayback>['service'],
-      state: { ...state, positionMs },
-      currentTrack: track,
-      queueTracks: [track],
-      options,
-      nowPlayingOpen: true,
-      openNowPlaying: vi.fn(),
-      closeNowPlaying,
-      playContext: vi.fn(),
-    });
-
-    const { container } = render(<NowPlayingScreen />);
-    const path = container.querySelector<SVGPathElement>('.np-playing-progress__value');
-    const trackPath = container.querySelector<SVGPathElement>('.np-playing-progress__track');
-
-    expect(path).not.toBeNull();
-    expect(path).not.toHaveAttribute('pathLength');
-    expect(path).toHaveAttribute('stroke-dasharray', '720');
-    expect(Number(path?.getAttribute('stroke-dashoffset'))).toBeCloseTo(720 * (1 - percent / 100));
-    expect(mockedGetTotalLength).toHaveBeenCalled();
-    expect(path?.getAttribute('d')).toBe(trackPath?.getAttribute('d'));
-    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
-      .toHaveAttribute('aria-valuenow', String(percent));
-    expect(screen.getByRole('slider', { name: 'Track position' }))
-      .toHaveValue(String(positionMs));
-    expect(screen.getByRole('dialog', { name: 'Now playing' }).style
-      .getPropertyValue('--timeline-progress')).toBe(percent + '%');
-  });
-
-  it.each([180_000, 205_000])('keeps 60 percent proportional for a %s ms track', (durationMs) => {
-    const positionMs = durationMs * 0.6;
-    mockedUsePlayback.mockReturnValue({
-      service: service as unknown as ReturnType<typeof usePlayback>['service'],
-      state: { ...state, positionMs, durationMs },
-      currentTrack: track,
-      queueTracks: [track],
-      options,
-      nowPlayingOpen: true,
-      openNowPlaying: vi.fn(),
-      closeNowPlaying,
-      playContext: vi.fn(),
-    });
-
-    render(<NowPlayingScreen />);
-    const path = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
-      .querySelector<SVGPathElement>('.np-playing-progress__value');
-    expect(Number(path?.getAttribute('stroke-dashoffset'))).toBeCloseTo(288);
-  });
-
-  it('remeasures the actual path when its SVG viewport is resized', () => {
-    render(<NowPlayingScreen />);
-    const progress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
-    const path = progress.querySelector<SVGPathElement>('.np-playing-progress__value');
-    expect(path).toHaveAttribute('stroke-dasharray', '720');
-    expect(resizeObservers).toHaveLength(1);
-    const resizeObserver = resizeObservers[0];
-    if (!resizeObserver) throw new Error('ResizeObserver was not registered');
-    expect(resizeObserver.observedElements).toContain(path?.ownerSVGElement);
-    expect(resizeObserver.observedElements).toContain(path?.ownerSVGElement?.parentElement);
-
-    measuredPathLength = 900;
-    resizeObserver.trigger();
-
-    expect(path).toHaveAttribute('stroke-dasharray', '900');
-    expect(Number(path?.getAttribute('stroke-dashoffset'))).toBeCloseTo(840);
-  });
-
-  it('remeasures when the SVG progress path geometry changes', async () => {
-    render(<NowPlayingScreen />);
-    const progress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
-    const valuePath = progress.querySelector<SVGPathElement>('.np-playing-progress__value');
-    const trackPath = progress.querySelector<SVGPathElement>('.np-playing-progress__track');
-    const updatedPath = 'M 24 24 V 246 C 24 294 90 336 180 336 C 270 336 336 294 336 246 V 24';
-
-    measuredPathLength = 760;
-    valuePath?.setAttribute('d', updatedPath);
-    trackPath?.setAttribute('d', updatedPath);
-
-    await waitFor(() => expect(valuePath).toHaveAttribute('stroke-dasharray', '760'));
-    expect(valuePath?.getAttribute('d')).toBe(trackPath?.getAttribute('d'));
-    expect(Number(valuePath?.getAttribute('stroke-dashoffset'))).toBeCloseTo(
-      760 * (1 - state.positionMs / state.durationMs),
-    );
-  });
-
-  it('discards the previous track measurement and measures again after a track switch', () => {
-    const { rerender } = render(<NowPlayingScreen />);
-    const originalPath = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
-      .querySelector<SVGPathElement>('.np-playing-progress__value');
-    expect(originalPath).toHaveAttribute('stroke-dasharray', '720');
-
-    measuredPathLength = 840;
-    mockedUsePlayback.mockReturnValue({
-      service: service as unknown as ReturnType<typeof usePlayback>['service'],
-      state: { ...state, currentTrackId: secondTrack.id, positionMs: 102_500, durationMs: 205_000 },
-      currentTrack: secondTrack,
-      queueTracks: [secondTrack],
-      options,
-      nowPlayingOpen: true,
-      openNowPlaying: vi.fn(),
-      closeNowPlaying,
-      playContext: vi.fn(),
-    });
-    rerender(<NowPlayingScreen />);
-
-    const currentPath = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
-      .querySelector<SVGPathElement>('.np-playing-progress__value');
-    expect(currentPath).toBe(originalPath);
-    expect(currentPath).toHaveAttribute('stroke-dasharray', '840');
-    expect(Number(currentPath?.getAttribute('stroke-dashoffset'))).toBeCloseTo(420);
-  });
-
-  it('measures again when returning to the Playing view after the SVG is unmounted', () => {
-    render(<NowPlayingScreen />);
-    expect(mockedGetTotalLength).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Album' }));
-    expect(screen.queryByRole('progressbar', { name: 'Artwork playback progress' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Playing' }));
-    const progress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
-    expect(progress.querySelector('.np-playing-progress__value')).toHaveAttribute('stroke-dasharray', '720');
-    expect(mockedGetTotalLength).toHaveBeenCalledTimes(2);
   });
 
   it('keeps advanced settings out of the main player until requested', () => {
@@ -418,7 +240,7 @@ describe('NowPlayingScreen', () => {
   });
 
 
-  it('uses the current artwork accent for both progress indicators without owning playback time', async () => {
+  it('uses the current artwork accent for the playback timeline without owning playback time', async () => {
     mockedGetArtworkAccent.mockResolvedValueOnce({ hue: 188, saturation: 54 });
     const artworkTrack = { ...track, artworkId: 'teal-cover' } as LibraryTrack;
     mockedUsePlayback.mockReturnValue({
@@ -465,13 +287,11 @@ describe('NowPlayingScreen', () => {
     expect(slider).toBeDisabled();
     expect(slider).toHaveValue('0');
     expect(slider).toHaveAttribute('aria-valuetext', '--:-- of --:--');
-    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
-      .toHaveAttribute('aria-valuenow', '0');
     expect(screen.getByRole('dialog', { name: 'Now playing' }).style
       .getPropertyValue('--timeline-progress')).toBe('0%');
   });
 
-  it('clears progress when the playback state belongs to a different track', () => {
+  it('disables seeking when the playback state belongs to a different track', () => {
     mockedUsePlayback.mockReturnValue({
       service: service as unknown as ReturnType<typeof usePlayback>['service'],
       state: { ...state, currentTrackId: track.id, positionMs: 91_000, durationMs: 200_000 },
@@ -488,8 +308,6 @@ describe('NowPlayingScreen', () => {
 
     expect(screen.getByRole('slider', { name: 'Track position' })).toBeDisabled();
     expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('0');
-    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
-      .toHaveAttribute('aria-valuenow', '0');
   });
 
   it('clips the actual album artwork to the responsive U-shaped SVG mask', () => {
@@ -506,8 +324,6 @@ describe('NowPlayingScreen', () => {
     expect(clipReference).toMatch(/^url\(#now-playing-artwork-clip-/);
     expect(clipPath?.id).toBe(clipReference.match(/#([^)]*)/)?.[1]);
     expect(maskPath?.getAttribute('d')).toContain('C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444');
-    expect(dialog.querySelector('.np-playing-progress__track')?.getAttribute('d'))
-      .toContain('C 20 298 86 340 180 340');
   });
 
   it('does not render when the screen is closed or no track is current', () => {
