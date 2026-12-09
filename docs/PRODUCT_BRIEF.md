@@ -55,7 +55,7 @@ The PWA service worker caches the application shell and required static assets a
 The web app uses one shared browser audio engine for the entire application. A persistent mini-player and full Now Playing screen control that same engine; navigating between pages does not create another audio element or reset playback.
 
 - Queue, normal shuffle, locally history-weighted Smart Shuffle, repeat modes, playback speed, volume, sleep timer, resume positions and queue/settings persistence are local.
-- Listening history records actual playback starts and measured listening time in IndexedDB. It is never sent to a server.
+- Listening history stores a play only after at least 75% of a verified track duration has been listened to. Measured sessions stay in IndexedDB on the device and are never sent to a server.
 - When a track is played, the engine resolves only that track's existing IndexedDB source record. A saved file handle is read with browser permission checks; a Phase 2 fallback Blob is played directly from local browser storage.
 - Temporary object URLs are revoked when a track source is replaced or the engine is disposed. Starting playback does not re-import or duplicate the music library.
 - Media Session metadata and supported browser actions are registered where available. Support varies by browser and operating system.
@@ -71,3 +71,10 @@ Browser playback does not imply guaranteed lock-screen controls, notification co
 ## Phase 4 status — cancelled
 
 The Visualizer Studio and animated-lyrics experiment was reverted. These features are not part of the active product scope. Phase 3 browser playback remains the current playback foundation; no replacement playback experience was introduced.
+
+
+## Phase 5.1 — Listening history foundation
+
+A play is counted only after continuous, actually played media time reaches 75% of the active audio resource's verified duration. Pausing and resuming keeps one session; seeking, buffering and paused time do not add listened time. A replay is a new session and must qualify independently. Unknown, non-finite or non-positive durations are not counted.
+
+Each qualifying record stores the local track ID, a metadata snapshot, session start and qualification timestamps, measured listened duration, verified total duration and completion state. Records remain on-device indefinitely. There is no automatic history cleanup, cloud sync or remote analytics. Existing legacy history rows are retained, but only threshold-qualified rows contribute to listening history and play-count statistics.
