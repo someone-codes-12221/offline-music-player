@@ -148,6 +148,6 @@
 
 ## D-031 — Music rankings aggregate the filtered qualifying history
 
-**Decision:** Top Artists, Top Tracks and Top Albums in Listening Insights are calculated from the same Phase 1.5 qualifying history records already filtered for the dashboard's active date range. Count one qualifying session as one play for its track and associated artist/album groups, and sum the event's measured listened duration. Use current library records to enrich album identity, metadata and artwork; retain event snapshots as the fallback for deleted tracks. Each ranking has independent Play Count / Listening Time sorting and a complete View All list.
+**Decision:** Top Artists, Top Tracks and Top Albums in Listening Insights are calculated from the same Phase 5.1 qualifying history records already filtered for the dashboard's active date range. Count one qualifying session as one play for its track and associated artist/album groups, and sum the event's measured listened duration. Use current library records to enrich album identity, metadata and artwork; retain event snapshots as the fallback for deleted tracks. Each ranking has independent Play Count / Listening Time sorting and a complete View All list.
 
 **Reason:** Rankings must describe the exact listening sessions shown by the existing dashboard, not track counters that can be stale or a second history system. Keeping the aggregation read-only preserves the 75% qualification rule, playback engine, IndexedDB schema and local-only privacy boundary.
