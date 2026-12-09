@@ -528,6 +528,18 @@ export async function getListeningHistory(limit = 100): Promise<PlaybackHistoryE
     .slice(0, Math.max(0, limit));
 }
 
+/**
+ * Returns every qualifying session for all-time local analytics.
+ * Unlike the compact history-list query, this deliberately has no row limit.
+ */
+export async function getAllQualifyingListeningHistory(): Promise<PlaybackHistoryEntry[]> {
+  const database = await openLibraryDatabase();
+  const entries = await database.getAll('history');
+  return entries
+    .filter(isQualifyingHistoryEntry)
+    .sort((a, b) => (a.qualifiedAt ?? a.startedAt).localeCompare(b.qualifiedAt ?? b.startedAt));
+}
+
 export async function getTrackPlaybackStats(): Promise<Map<string, { playCount: number; lastPlayedAt?: string }>> {
   const database = await openLibraryDatabase();
   await ensureQualifyingPlaybackStats(database);
