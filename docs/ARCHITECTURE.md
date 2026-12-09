@@ -145,3 +145,14 @@ A pure aggregation module calculates the four overview values and activity bucke
 Date filters use local calendar boundaries: Today is local midnight to the next local midnight, This Week begins on Monday, This Month and This Year begin on their calendar periods, and Custom Range includes the whole selected end date. The page validates reversed or incomplete custom ranges. Chart resolution adapts to the chosen period (hours for Today, days for week/month, months for year, and broader buckets for long custom/all-time histories) to keep the mobile chart readable. Empty periods are represented without fabricated data.
 
 The dashboard has no playback-service imports and does not change qualification logic. It includes no rankings, Top Artists/Tracks/Albums, Recently Played list, listening streaks or shareable recap.
+
+
+## Music rankings
+
+The three rankings are a read-only extension of Listening Insights. The page loads all qualifying Phase 5.1 history records and current track metadata through the existing library query. The insights calculation returns the filtered history records alongside the overview and chart values; the ranking aggregation consumes that exact filtered set, so Top Artists, Top Tracks and Top Albums always follow the selected dashboard date range.
+
+Each qualifying event increments its track once and contributes to its associated artist and album groups. Artist IDs and current track records are used where available. Album IDs from current library records keep tracks from the same album together; metadata-based matching and the event snapshot provide a fallback when a track or album record has been removed. The history snapshot remains sufficient to show a deleted track, and artwork IDs are resolved through the existing Artwork component and IndexedDB artwork store. Missing metadata is represented with a restrained fallback instead of blocking the dashboard.
+
+Ranking rows expose qualifying play count and summed measured listening milliseconds. Stable Play Count and Listening Time sorting uses the alternate statistic and then title/key as tie-breakers. Each ranking owns its sort state. View All switches the selected ranking section to its full sorted list without resetting its sort or the shared date filter.
+
+This feature adds no IndexedDB stores, indexes, schema version, tracking code, playback-service dependency, third-party dependency, navigation item or route. It does not change the Phase 5.1 qualification engine or the Phase 5.2 overview/chart components.
