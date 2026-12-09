@@ -133,7 +133,12 @@ export function NowPlayingScreen() {
       setArtworkProgressPathLength(0);
       return;
     }
-    const measuredLength = path.getTotalLength();
+    let measuredLength = 0;
+    try {
+      measuredLength = path.getTotalLength();
+    } catch {
+      // SVG geometry measurement is unavailable in some test/rendering environments.
+    }
     setArtworkProgressPathLength(Number.isFinite(measuredLength) && measuredLength > 0 ? measuredLength : 0);
   }, [nowPlayingOpen, view, currentTrack?.id]);
 
