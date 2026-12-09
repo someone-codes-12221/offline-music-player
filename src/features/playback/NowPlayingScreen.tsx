@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowDown, AudioLines, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
   Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
@@ -10,6 +10,7 @@ import { usePlayback } from './PlaybackContext';
 import type { LibraryTrack } from '../../types/library';
 import type { RepeatMode, ShuffleMode } from '../../types/music';
 import { DEFAULT_ARTWORK_ACCENT, getArtworkAccent, type ArtworkAccent } from './artworkAccent';
+import { normalizePlaybackProgress } from './playbackProgress';
 
 type PlayerView = 'album' | 'playing';
 
@@ -46,9 +47,6 @@ export function NowPlayingScreen() {
     service, state, currentTrack, queueTracks, options, nowPlayingOpen, closeNowPlaying,
   } = usePlayback();
   const artworkClipId = 'now-playing-artwork-clip-' + useId().replace(/:/g, '');
-  const artworkProgressPathRef = useRef<SVGPathElement>(null);
-  const artworkProgressPathLengthRef = useRef(0);
-  const normalizedArtworkProgressRef = useRef(0);
   const [view, setView] = useState<PlayerView>('playing');
   const [showQueue, setShowQueue] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -125,89 +123,8 @@ export function NowPlayingScreen() {
   const timelinePositionMs = timelineMatchesTrack && timelineDurationMs > 0 && Number.isFinite(state.positionMs)
     ? Math.min(timelineDurationMs, Math.max(0, state.positionMs))
     : 0;
-  const progress = timelineDurationMs > 0
-    ? (timelinePositionMs / timelineDurationMs) * 100
-    : 0;
-  // One normalized timeline value drives both the seek bar and artwork outline.
-  const normalizedProgress = progress / 100;
-
-  useLayoutEffect(() => {
-    normalizedArtworkProgressRef.current = normalizedProgress;
-  }, [normalizedProgress]);
-
-  useLayoutEffect(() => {
-    const path = artworkProgressPathRef.current;
-    const svg = path?.ownerSVGElement;
-
-    if (!nowPlayingOpen || !hasCurrentTrack || view !== 'playing' || !path || !svg) {
-      artworkProgressPathLengthRef.current = 0;
-      return;
-    }
-
-    let active = true;
-    const measurePath = () => {
-      if (!active || !path.isConnected) return;
-
-      let actualPathLength = 0;
-      try {
-        actualPathLength = path.getTotalLength();
-      } catch {
-        // Keep the outline hidden until the browser can measure the mounted SVG path.
-      }
-
-      if (!Number.isFinite(actualPathLength) || actualPathLength <= 0) {
-        artworkProgressPathLengthRef.current = 0;
-        path.removeAttribute('stroke-dasharray');
-        path.removeAttribute('stroke-dashoffset');
-        return;
-      }
-
-      artworkProgressPathLengthRef.current = actualPathLength;
-      path.setAttribute('stroke-dasharray', String(actualPathLength));
-      path.setAttribute(
-        'stroke-dashoffset',
-        String(actualPathLength * (1 - normalizedArtworkProgressRef.current)),
-      );
-    };
-
-    // Measure the exact rendered value path instead of relying on SVG pathLength normalization.
-    measurePath();
-
-    const resizeObserver = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(measurePath)
-      : null;
-    resizeObserver?.observe(svg);
-    if (svg.parentElement) resizeObserver?.observe(svg.parentElement);
-
-    const mutationObserver = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(measurePath)
-      : null;
-    mutationObserver?.observe(path, { attributes: true, attributeFilter: ['d', 'transform'] });
-    mutationObserver?.observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
-    window.addEventListener('resize', measurePath);
-
-    return () => {
-      active = false;
-      resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
-      window.removeEventListener('resize', measurePath);
-      artworkProgressPathLengthRef.current = 0;
-      path.removeAttribute('stroke-dasharray');
-      path.removeAttribute('stroke-dashoffset');
-    };
-  }, [nowPlayingOpen, hasCurrentTrack, currentTrack?.id, activeArtworkId, view]);
-
-  useLayoutEffect(() => {
-    const path = artworkProgressPathRef.current;
-    const actualPathLength = artworkProgressPathLengthRef.current;
-    if (!nowPlayingOpen || view !== 'playing' || !path || actualPathLength <= 0) return;
-
-    path.setAttribute('stroke-dasharray', String(actualPathLength));
-    path.setAttribute(
-      'stroke-dashoffset',
-      String(actualPathLength * (1 - normalizedProgress)),
-    );
-  }, [nowPlayingOpen, normalizedProgress, currentTrack?.id, view]);
+  const normalizedProgress = normalizePlaybackProgress(timelinePositionMs, timelineDurationMs);
+  const progress = normalizedProgress * ARTWORK_PROGRESS_MAX;
 
   if (!nowPlayingOpen || !currentTrack) return null;
 
@@ -409,9 +326,12 @@ export function NowPlayingScreen() {
                   </defs>
                   <path className="np-playing-progress__track" d={ARTWORK_PROGRESS_PATH} />
                   <path
-                    ref={artworkProgressPathRef}
                     className="np-playing-progress__value"
                     d={ARTWORK_PROGRESS_PATH}
+                    pathLength={ARTWORK_PROGRESS_MAX}
+                    strokeDasharray={`${progress} ${ARTWORK_PROGRESS_MAX}`}
+                    strokeDashoffset="0"
+                    opacity={progress > 0 ? 1 : 0}
                   />
                 </svg>
                 {state.isBuffering || state.status === 'loading'
