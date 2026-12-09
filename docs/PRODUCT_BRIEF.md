@@ -87,3 +87,12 @@ Listening Insights is a dedicated page opened from the existing hamburger naviga
 The page reads all qualifying Phase 5.1 listening-session records from the existing local IndexedDB history store. Its overview reports total qualifying listening time, qualifying sessions, unique artists and unique albums. Date filters (All Time, Today, This Week, This Month, This Year and Custom Range) apply to every overview value and the activity chart. The chart can show either measured listening time or qualifying track sessions without changing the selected date range.
 
 All date boundaries use the device's local calendar. Custom ranges include both selected dates. Empty history and empty periods show deliberate zero values and a calm empty state. No separate analytics events, remote tracking, rankings, Top Artists, Top Tracks, Top Albums or Recently Played section are added in this phase.
+
+
+## Phase 5.3 — Music rankings
+
+Listening Insights adds Top Artists, Top Tracks and Top Albums rankings below the existing activity dashboard. Each section shows five entries by default and offers a complete View All list. Every ranking has its own Play Count / Listening Time selector; Play Count is the default. Sorting remains selected when opening the complete list.
+
+Rankings are derived from the same qualifying Phase 5.1 listening-session records already filtered by the dashboard's date range. A qualifying session contributes one play to its track and associated artist/album groups, while measured listened duration is summed. Current local library metadata and artwork enrich the display when available; saved history snapshots keep deleted or unavailable tracks rankable. Missing artwork and tags use quiet fallback presentation.
+
+Rankings are local and read-only. They do not add another history store, playback tracker, analytics service, database migration or remote data path. The Phase 5.1 75% qualification rule and playback engine remain unchanged.

@@ -81,7 +81,21 @@ The dashboard presentation is delivered in Phase 5.2. Rankings, Top Artists/Trac
 - [x] Test aggregation, chart buckets, date boundaries, custom ranges, default selection, navigation and empty states.
 - [x] Update product, architecture and decision documentation.
 
-Top Artists, Top Tracks, Top Albums and rankings are reserved for Phase 5.3. No Recently Played section, streaks, badges or shareable recaps are included.
+Top Artists, Top Tracks and Top Albums are delivered in Phase 5.3. No Recently Played section, streaks, badges or shareable recaps are included.
+
+## Phase 5.3 — Music rankings
+
+- [x] Add Top Artists, Top Tracks and Top Albums to the existing Listening Insights dashboard.
+- [x] Show five entries by default and provide complete View All rankings.
+- [x] Add independent Play Count and Listening Time sorting, with Play Count as the default.
+- [x] Keep each sort selection active while opening the complete ranking.
+- [x] Derive rankings from the dashboard's existing date-filtered qualifying history records.
+- [x] Aggregate qualifying sessions and measured listening duration across track, artist and album groups.
+- [x] Enrich rankings with current library metadata/artwork and retain deleted-track history snapshots as fallbacks.
+- [x] Add deterministic tie-breaking and tests for aggregation, sorting, date filters, full lists and missing metadata.
+- [x] Update product, architecture and decision documentation.
+
+The feature is read-only and adds no tracking pipeline, playback changes, IndexedDB schema changes, dependencies, route or navigation destinations.
 
 ## Phase 6 — Customisation Studio
 
