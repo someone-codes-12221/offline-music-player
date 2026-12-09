@@ -149,15 +149,11 @@ describe('NowPlayingScreen', () => {
     });
 
     const { container } = render(<NowPlayingScreen />);
-    const path = container.querySelector<SVGPathElement>('.np-playing-progress__value');
-    const trackPath = container.querySelector<SVGPathElement>('.np-playing-progress__track');
+    const canvas = container.querySelector<HTMLCanvasElement>('.np-playing-progress-canvas');
 
-    expect(path).not.toBeNull();
-    expect(path).toHaveAttribute('pathLength', '100');
-    expect(path).toHaveAttribute('stroke-dasharray', `${percent} 100`);
-    expect(path).toHaveAttribute('stroke-dashoffset', '0');
-    expect(path).toHaveAttribute('opacity', percent === 0 ? '0' : '1');
-    expect(path?.getAttribute('d')).toBe(trackPath?.getAttribute('d'));
+    expect(canvas).not.toBeNull();
+    expect(canvas).toHaveAttribute('data-progress', String(percent / 100));
+    expect(canvas).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
       .toHaveAttribute('aria-valuenow', String(percent));
     expect(screen.getByRole('slider', { name: 'Track position' }))
@@ -181,11 +177,9 @@ describe('NowPlayingScreen', () => {
     });
 
     render(<NowPlayingScreen />);
-    const path = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
-      .querySelector<SVGPathElement>('.np-playing-progress__value');
-    expect(path).toHaveAttribute('pathLength', '100');
-    expect(path).toHaveAttribute('stroke-dasharray', '60 100');
-    expect(path).toHaveAttribute('stroke-dashoffset', '0');
+    const canvas = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
+      .parentElement?.querySelector<HTMLCanvasElement>('.np-playing-progress-canvas');
+    expect(canvas).toHaveAttribute('data-progress', '0.6');
   });
 
   it('keeps the artwork outline and seek bar synchronized through seek, pause, resume, and track changes', () => {
@@ -209,12 +203,14 @@ describe('NowPlayingScreen', () => {
         playContext: vi.fn(),
       });
       rerender(<NowPlayingScreen />);
-      const progressPath = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
-        .querySelector<SVGPathElement>('.np-playing-progress__value');
-      const expectedPercent = normalizePlaybackProgress(nextState.positionMs, nextState.durationMs) * 100;
-      expect(progressPath).toHaveAttribute('stroke-dasharray', `${expectedPercent} 100`);
+      const canvas = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
+        .parentElement?.querySelector<HTMLCanvasElement>('.np-playing-progress-canvas');
+      const expectedProgress = normalizePlaybackProgress(nextState.positionMs, nextState.durationMs);
+      expect(canvas).toHaveAttribute('data-progress', String(expectedProgress));
       expect(screen.getByRole('slider', { name: 'Track position' }))
         .toHaveValue(String(Math.min(nextState.positionMs, nextState.durationMs)));
+      expect(screen.getByRole('dialog', { name: 'Now playing' }).style
+        .getPropertyValue('--timeline-progress')).toBe((expectedProgress * 100) + '%');
     };
 
     const pausedAtSixtyPercent = { ...state, positionMs: 108_000, status: 'paused' as const };
@@ -277,9 +273,9 @@ describe('NowPlayingScreen', () => {
     });
     rerender(<NowPlayingScreen />);
 
-    const progressPath = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
-      .querySelector<SVGPathElement>('.np-playing-progress__value');
-    expect(progressPath).toHaveAttribute('stroke-dasharray', '50 100');
+    const canvas = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
+      .parentElement?.querySelector<HTMLCanvasElement>('.np-playing-progress-canvas');
+    expect(canvas).toHaveAttribute('data-progress', '0.5');
     expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('90000');
   });
 
@@ -486,8 +482,7 @@ describe('NowPlayingScreen', () => {
     expect(clipReference).toMatch(/^url\(#now-playing-artwork-clip-/);
     expect(clipPath?.id).toBe(clipReference.match(/#([^)]*)/)?.[1]);
     expect(maskPath?.getAttribute('d')).toContain('C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444');
-    expect(dialog.querySelector('.np-playing-progress__track')?.getAttribute('d'))
-      .toContain('C 20 298 86 340 180 340');
+    expect(dialog.querySelector('.np-playing-progress-canvas')).toBeInTheDocument();
   });
 
   it('does not render when the screen is closed or no track is current', () => {

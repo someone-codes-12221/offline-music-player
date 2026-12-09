@@ -736,28 +736,32 @@
   background: linear-gradient(180deg, transparent 48%, rgb(4 6 6 / 9%) 72%, rgb(4 6 6 / 54%) 100%);
   pointer-events: none;
 }
-.np-playing-progress {
+.np-playing-progress-canvas {
   position: absolute;
   z-index: 2;
-  inset: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
-  overflow: visible;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
-.np-playing-progress path {
-  fill: none;
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
+.np-playing-artwork-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
-.np-playing-progress__track {
-  stroke: rgb(241 240 235 / 36%);
-}
-.np-playing-progress__value {
-  stroke: var(--color-accent-strong);
-  stroke-linecap: round;
-  transition: none;
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-accent-strong) 55%, transparent));
+.np-playing-progress-accessible {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .np-playing-track {
   display: flex;
@@ -1049,8 +1053,7 @@
   .np-album-hero { width: min(58vw, 220px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .np-view-switch button,
-  .np-playing-progress__value { transition: none; }
+  .np-view-switch button { transition: none; }
 }
 
 /* Now Playing layout and artwork-derived timeline polish. */
@@ -1084,29 +1087,6 @@
   object-fit: contain;
   object-position: center;
 }
-
-.np-playing-progress {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.np-playing-progress path {
-  stroke-width: 2.5;
-}
-
-.np-playing-progress__track {
-  stroke: var(--color-border-strong);
-  stroke-linecap: round;
-}
-
-.np-playing-progress__value {
-  stroke: var(--player-artwork-accent);
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--player-artwork-accent) 55%, transparent));
-  transition: stroke 420ms ease, filter 420ms ease;
-}
-
 
 .np-playing-timeline input[type="range"] {
   display: block;

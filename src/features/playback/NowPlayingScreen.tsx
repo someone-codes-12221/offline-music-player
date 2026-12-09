@@ -5,6 +5,7 @@ import {
   Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
+import { ArtworkProgressCanvas } from './ArtworkProgressCanvas';
 import { loadLibrarySnapshot, setTrackFavourite } from '../../services/library/database';
 import { usePlayback } from './PlaybackContext';
 import type { LibraryTrack } from '../../types/library';
@@ -15,7 +16,6 @@ import { normalizePlaybackProgress } from './playbackProgress';
 type PlayerView = 'album' | 'playing';
 
 const ARTWORK_PROGRESS_MAX = 100;
-const ARTWORK_PROGRESS_PATH = 'M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20';
 
 function formatTime(valueMs: number): string {
   const seconds = Math.max(0, Math.floor((Number.isFinite(valueMs) ? valueMs : 0) / 1000));
@@ -317,22 +317,29 @@ export function NowPlayingScreen() {
                   className="np-playing-artwork"
                 />
                 <div className="np-playing-artwork__shade" aria-hidden="true" />
-                <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={ARTWORK_PROGRESS_MAX} aria-valuenow={progress}>
+                <svg
+                  className="np-playing-artwork-defs"
+                  viewBox="0 0 360 360"
+                  width="0"
+                  height="0"
+                  aria-hidden="true"
+                  focusable="false"
+                >
                   <defs>
                     <clipPath id={artworkClipId} clipPathUnits="objectBoundingBox">
                       <path d="M 0.05556 0.05556 H 0.94444 V 0.69444 C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444 C 0.23889 0.94444 0.05556 0.82778 0.05556 0.69444 Z" />
                     </clipPath>
                   </defs>
-                  <path className="np-playing-progress__track" d={ARTWORK_PROGRESS_PATH} />
-                  <path
-                    className="np-playing-progress__value"
-                    d={ARTWORK_PROGRESS_PATH}
-                    pathLength={ARTWORK_PROGRESS_MAX}
-                    strokeDasharray={`${progress} ${ARTWORK_PROGRESS_MAX}`}
-                    strokeDashoffset="0"
-                    opacity={progress > 0 ? 1 : 0}
-                  />
                 </svg>
+                <ArtworkProgressCanvas progress={normalizedProgress} />
+                <span
+                  className="np-playing-progress-accessible"
+                  role="progressbar"
+                  aria-label="Artwork playback progress"
+                  aria-valuemin={0}
+                  aria-valuemax={ARTWORK_PROGRESS_MAX}
+                  aria-valuenow={progress}
+                />
                 {state.isBuffering || state.status === 'loading'
                   ? <span className="now-playing-buffering">LOADING</span>
                   : null}
