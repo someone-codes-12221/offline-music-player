@@ -65,6 +65,7 @@ export const DEFAULT_PLAYBACK_OPTIONS: PlaybackOptions = {
 };
 
 let databasePromise: Promise<IDBPDatabase<LibraryDatabase>> | undefined;
+let historyQualificationMigrationPromise: Promise<void> | undefined;
 
 export function openLibraryDatabase(): Promise<IDBPDatabase<LibraryDatabase>> {
   if (!databasePromise) {
@@ -102,6 +103,7 @@ export function openLibraryDatabase(): Promise<IDBPDatabase<LibraryDatabase>> {
 export async function resetDatabaseConnectionForTests(): Promise<void> {
   const current = databasePromise;
   databasePromise = undefined;
+  historyQualificationMigrationPromise = undefined;
   if (current) { try { (await current).close(); } catch { /* The database may not have opened. */ } }
 }
 
@@ -265,6 +267,7 @@ export async function rebuildCollections(): Promise<void> {
 
 export async function loadLibrarySnapshot(): Promise<LibrarySnapshot> {
   const database = await openLibraryDatabase();
+  await ensureQualifyingPlaybackStats(database);
   const [allTracks, albums, artists, folders, preferences] = await Promise.all([
     database.getAll('tracks'),
     database.getAll('albums'),
@@ -416,6 +419,58 @@ function isQualifyingHistoryEntry(entry: PlaybackHistoryEntry): boolean {
     entry.listenedMs >= (entry.totalDurationMs ?? Number.POSITIVE_INFINITY) * 0.75,
   );
 }
+
+async function migrateQualifyingPlaybackStats(database: IDBPDatabase<LibraryDatabase>): Promise<void> {
+  const transaction = database.transaction(['tracks', 'history', 'preferences'], 'readwrite');
+  const trackStore = transaction.objectStore('tracks');
+  const historyStore = transaction.objectStore('history');
+  const preferencesStore = transaction.objectStore('preferences');
+
+  const [tracks, history, storedPreferences] = await Promise.all([
+    trackStore.getAll(),
+    historyStore.getAll(),
+    preferencesStore.get('library'),
+  ]);
+  const preferences = storedPreferences ?? { ...DEFAULT_PREFERENCES };
+  if ((preferences.listeningHistoryVersion ?? 0) >= 1) {
+    await transaction.done;
+    return;
+  }
+
+  const stats = new Map<string, { playCount: number; lastPlayedAt?: string }>();
+  for (const entry of history) {
+    if (!isQualifyingHistoryEntry(entry)) continue;
+    const stat = stats.get(entry.trackId) ?? { playCount: 0 };
+    stat.playCount += 1;
+    if (entry.qualifiedAt && entry.qualifiedAt > (stat.lastPlayedAt ?? '')) {
+      stat.lastPlayedAt = entry.qualifiedAt;
+    }
+    stats.set(entry.trackId, stat);
+  }
+
+  await Promise.all([
+    ...tracks.map((track) => {
+      const stat = stats.get(track.id);
+      track.playCount = stat?.playCount ?? 0;
+      if (stat?.lastPlayedAt) track.lastPlayedAt = stat.lastPlayedAt;
+      else delete track.lastPlayedAt;
+      return trackStore.put(track);
+    }),
+    preferencesStore.put({ ...preferences, listeningHistoryVersion: 1 }),
+  ]);
+  await transaction.done;
+}
+
+async function ensureQualifyingPlaybackStats(database: IDBPDatabase<LibraryDatabase>): Promise<void> {
+  if (!historyQualificationMigrationPromise) {
+    historyQualificationMigrationPromise = migrateQualifyingPlaybackStats(database).catch((error: unknown) => {
+      historyQualificationMigrationPromise = undefined;
+      throw error;
+    });
+  }
+  await historyQualificationMigrationPromise;
+}
+
 
 /**
  * Inserts one qualifying session and updates the track's qualifying play count
