@@ -1,5 +1,6 @@
 import type { LibraryTrack, StoredAudioSource } from '../../types/library';
 import type {
+  PlaybackHistoryEntry,
   PlaybackOptions,
   PlaybackState,
   RepeatMode,
@@ -19,16 +20,53 @@ import {
   savePlaybackOptions,
   savePlaybackState,
   saveTrackResumePosition,
-  startListeningHistory,
+  recordQualifiedListeningHistory,
   updateListeningHistory,
 } from '../library/database';
 import { moveQueueItem, smartShuffle, shuffleUpcoming } from './queue';
+import {
+  getContinuousListenedDeltaMs,
+  getVerifiedDurationMs,
+  hasReachedListeningThreshold,
+} from './listeningHistory';
 import type { PlaybackService, SleepTimerRequest } from './PlaybackService';
 
 interface AudioPermissionHandle {
   queryPermission?: (options: { mode: 'read' }) => Promise<PermissionState>;
   requestPermission?: (options: { mode: 'read' }) => Promise<PermissionState>;
   getFile: () => Promise<File>;
+}
+
+interface ActiveListeningSession {
+  id: string;
+  trackId: string;
+  startedAt: string;
+  totalDurationMs: number;
+  listenedMs: number;
+  title: string;
+  artist?: string;
+  album?: string;
+  artistIds?: string[];
+  artworkId?: string;
+  genre?: string;
+  year?: number;
+  qualifiedAt?: string;
+  persisted: boolean;
+  persistencePromise?: Promise<void>;
+}
+
+interface ListeningProgressSample {
+  positionMs: number;
+  atMs: number;
+}
+
+function monotonicNow(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+function createListeningSessionId(): string {
+  return globalThis.crypto?.randomUUID?.() ??
+    'play-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 }
 
 const INITIAL_STATE: PlaybackState = {
@@ -92,11 +130,8 @@ export class WebPlaybackService implements PlaybackService {
   private loadGeneration = 0;
   private playbackRequestId = 0;
   private readonly resumePositions = new Map<string, number>();
-  private historyId?: string;
-  private historyTrackId?: string;
-  private historyStartPromise?: Promise<string>;
-  private historyListenedMs = 0;
-  private lastHistoryPosition = 0;
+  private listeningSession?: ActiveListeningSession;
+  private historySample?: ListeningProgressSample;
   private lastHistoryWrite = 0;
   private lastResumeWrite = 0;
   private pendingResumeMs = 0;
@@ -119,6 +154,8 @@ export class WebPlaybackService implements PlaybackService {
     this.audio.addEventListener('canplay', this.onCanPlay);
     this.audio.addEventListener('ended', this.onEnded);
     this.audio.addEventListener('error', this.onError);
+    this.audio.addEventListener('seeking', this.onSeeking);
+    this.audio.addEventListener('seeked', this.onSeeked);
     this.audio.volume = this.state.volume;
     this.installMediaSessionHandlers();
   }
@@ -321,9 +358,13 @@ export class WebPlaybackService implements PlaybackService {
       : this.state.durationMs / 1000;
     const seconds = Math.max(0, Math.min(positionMs / 1000, maximum || Number.MAX_SAFE_INTEGER));
     try {
+      // A seek changes the media position, not the amount actually listened to.
+      this.historySample = undefined;
       this.audio.currentTime = seconds;
       this.update({ positionMs: seconds * 1000 });
-      this.lastHistoryPosition = seconds;
+      if (this.state.status === 'playing' && !this.audio.paused) {
+        this.historySample = { positionMs: seconds * 1000, atMs: monotonicNow() };
+      }
       void this.persistResumePosition();
     } catch {
       this.update({ error: 'This track is not ready to seek yet.' });
@@ -493,6 +534,8 @@ export class WebPlaybackService implements PlaybackService {
     this.audio.removeEventListener('canplay', this.onCanPlay);
     this.audio.removeEventListener('ended', this.onEnded);
     this.audio.removeEventListener('error', this.onError);
+    this.audio.removeEventListener('seeking', this.onSeeking);
+    this.audio.removeEventListener('seeked', this.onSeeked);
     this.audio.removeAttribute('src');
     this.audio.load();
     this.releaseObjectUrl();
@@ -537,25 +580,103 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private async persistHistory(completed = false, resetSession = false): Promise<void> {
-    const historyId = this.historyId;
-    const pendingStart = this.historyStartPromise;
-    const listenedMs = this.historyListenedMs;
-
+    const session = this.listeningSession;
     if (resetSession) {
-      this.historyId = undefined;
-      this.historyTrackId = undefined;
-      this.historyStartPromise = undefined;
-      this.historyListenedMs = 0;
-      this.lastHistoryPosition = 0;
+      if (this.listeningSession === session) this.listeningSession = undefined;
+      this.historySample = undefined;
       this.lastHistoryWrite = 0;
     }
+    if (!session?.qualifiedAt) return;
 
-    if (historyId) {
-      await updateListeningHistory(historyId, listenedMs, completed).catch(() => undefined);
-    } else if (pendingStart) {
-      await pendingStart
-        .then((id) => updateListeningHistory(id, listenedMs, completed))
-        .catch(() => undefined);
+    try {
+      await this.persistQualifiedSession(session);
+      if (session.persisted) {
+        await updateListeningHistory(session.id, session.listenedMs, completed);
+      }
+    } catch {
+      // Storage failures must never interrupt playback or queue transitions.
+    }
+  }
+
+  private async persistQualifiedSession(session: ActiveListeningSession): Promise<void> {
+    if (!session.qualifiedAt || session.persisted) return;
+    if (session.persistencePromise) return session.persistencePromise;
+
+    const entry: PlaybackHistoryEntry = {
+      id: session.id,
+      trackId: session.trackId,
+      startedAt: session.startedAt,
+      qualifiedAt: session.qualifiedAt,
+      listenedMs: session.listenedMs,
+      totalDurationMs: session.totalDurationMs,
+      completed: false,
+      title: session.title,
+      artist: session.artist,
+      album: session.album,
+      artistIds: session.artistIds,
+      artworkId: session.artworkId,
+      genre: session.genre,
+      year: session.year,
+    };
+
+    const pending = recordQualifiedListeningHistory(entry).then(async () => {
+      session.persisted = true;
+      this.lastHistoryWrite = Date.now();
+      // The session may have continued while IndexedDB was committing.
+      if (session.listenedMs > entry.listenedMs) {
+        await updateListeningHistory(session.id, session.listenedMs, false);
+      }
+    });
+    session.persistencePromise = pending;
+    try {
+      await pending;
+    } finally {
+      if (session.persistencePromise === pending) session.persistencePromise = undefined;
+    }
+  }
+
+  private sampleListeningProgress(): void {
+    const session = this.listeningSession;
+    if (
+      !session ||
+      session.trackId !== this.state.currentTrackId ||
+      this.state.status !== 'playing' ||
+      this.audio.paused ||
+      this.audio.seeking
+    ) {
+      this.historySample = undefined;
+      return;
+    }
+
+    const positionMs = this.audio.currentTime * 1000;
+    const atMs = monotonicNow();
+    if (!Number.isFinite(positionMs) || positionMs < 0) {
+      this.historySample = undefined;
+      return;
+    }
+
+    const previous = this.historySample;
+    if (previous) {
+      const deltaMs = getContinuousListenedDeltaMs(
+        previous.positionMs,
+        positionMs,
+        atMs - previous.atMs,
+        this.audio.playbackRate || 1,
+      );
+      session.listenedMs += deltaMs;
+    }
+    this.historySample = { positionMs, atMs };
+
+    if (!session.qualifiedAt && hasReachedListeningThreshold(session.listenedMs, session.totalDurationMs)) {
+      session.qualifiedAt = new Date().toISOString();
+      void this.persistQualifiedSession(session).catch(() => undefined);
+    } else if (session.qualifiedAt && !session.persisted) {
+      void this.persistQualifiedSession(session).catch(() => undefined);
+    }
+
+    if (session.qualifiedAt && session.persisted && Date.now() - this.lastHistoryWrite > 15_000) {
+      this.lastHistoryWrite = Date.now();
+      void updateListeningHistory(session.id, session.listenedMs, false).catch(() => undefined);
     }
   }
 
@@ -812,17 +933,7 @@ export class WebPlaybackService implements PlaybackService {
       ? this.audio.duration * 1000
       : this.state.durationMs;
     this.update({ positionMs: currentTime * 1000, durationMs: duration, isBuffering: false });
-    if (this.historyTrackId === this.state.currentTrackId && this.state.status === 'playing') {
-      const delta = Math.abs(currentTime - this.lastHistoryPosition) * 1000;
-      this.historyListenedMs += Math.min(delta, 2500);
-      this.lastHistoryPosition = currentTime;
-      if (this.historyId && Date.now() - this.lastHistoryWrite > 15_000) {
-        this.lastHistoryWrite = Date.now();
-        void updateListeningHistory(this.historyId, this.historyListenedMs, false).catch(() => undefined);
-      }
-    } else {
-      this.lastHistoryPosition = currentTime;
-    }
+    this.sampleListeningProgress();
     if (this.options.resumePositionEnabled && Date.now() - this.lastResumeWrite > 10_000) {
       this.lastResumeWrite = Date.now();
       void this.persistResumePosition();
@@ -876,7 +987,7 @@ export class WebPlaybackService implements PlaybackService {
         : position;
       this.audio.currentTime = safePosition / 1000;
       this.update({ positionMs: safePosition });
-      this.lastHistoryPosition = this.audio.currentTime;
+      this.historySample = undefined;
     } catch {
       this.update({ error: 'The saved playback position could not be restored.' });
     }
@@ -886,28 +997,44 @@ export class WebPlaybackService implements PlaybackService {
     if (this.audio.paused || !this.isActiveMediaReady()) return;
     this.update({ status: 'playing', isBuffering: false, error: null });
     const trackId = this.state.currentTrackId;
-    if (trackId && this.historyTrackId !== trackId) {
-      this.historyTrackId = trackId;
-      const pendingStart = startListeningHistory(trackId);
-      this.historyStartPromise = pendingStart;
-      void pendingStart.then((id) => {
-        if (this.historyTrackId === trackId && this.historyStartPromise === pendingStart) {
-          this.historyId = id;
-        }
-      }).catch(() => undefined);
+    const track = trackId ? this.tracks.get(trackId) : undefined;
+    if (trackId && track && this.listeningSession?.trackId !== trackId) {
+      const totalDurationMs = getVerifiedDurationMs(this.audio.duration);
+      this.listeningSession = totalDurationMs
+        ? {
+            id: createListeningSessionId(),
+            trackId,
+            startedAt: new Date().toISOString(),
+            totalDurationMs,
+            listenedMs: 0,
+            title: track.title,
+            artist: track.artist || undefined,
+            album: track.album || undefined,
+            artistIds: [...(track.artistIds ?? [])],
+            artworkId: track.artworkId,
+            genre: track.genre,
+            year: track.year,
+            persisted: false,
+          }
+        : undefined;
     }
-    this.lastHistoryPosition = this.audio.currentTime;
+    const positionMs = this.audio.currentTime * 1000;
+    this.historySample = Number.isFinite(positionMs) && positionMs >= 0
+      ? { positionMs, atMs: monotonicNow() }
+      : undefined;
   };
 
   private onPause = (): void => {
     if (!this.audio.paused || this.audio.ended) return;
     if (this.state.status === 'loading') return;
+    this.historySample = undefined;
     void this.persistResumePosition();
     void this.persistHistory(false);
     this.update({ status: this.state.currentTrackId ? 'paused' : 'idle', isBuffering: false });
   };
 
   private onWaiting = (): void => {
+    this.historySample = undefined;
     if (this.isActiveMediaSource()) this.update({ isBuffering: true });
   };
   private onCanPlay = (): void => {
@@ -918,10 +1045,29 @@ export class WebPlaybackService implements PlaybackService {
         : this.state.status,
       isBuffering: false,
     });
+    if (!this.audio.paused && this.state.status === 'playing') {
+      this.historySample = { positionMs: this.audio.currentTime * 1000, atMs: monotonicNow() };
+    }
+  };
+
+  private onSeeking = (): void => {
+    this.historySample = undefined;
+  };
+
+  private onSeeked = (): void => {
+    if (
+      this.state.status === 'playing' &&
+      !this.audio.paused &&
+      !this.audio.seeking &&
+      Number.isFinite(this.audio.currentTime)
+    ) {
+      this.historySample = { positionMs: this.audio.currentTime * 1000, atMs: monotonicNow() };
+    }
   };
 
   private onEnded = (): void => {
     if (!this.audio.ended || !this.isActiveMediaReady()) return;
+    this.sampleListeningProgress();
     const endedTrackId = this.state.currentTrackId;
     const generation = this.loadGeneration;
     if (this.sleepStopAfterTrack) {
@@ -948,8 +1094,9 @@ export class WebPlaybackService implements PlaybackService {
 
   private onError = (): void => {
     if (!this.isActiveMediaSource()) return;
+    this.historySample = undefined;
     void this.persistResumePosition();
-    void this.persistHistory(false);
+    void this.persistHistory(false, true);
     const mediaError = this.audio.error;
     if (mediaError?.code === 1) return;
     const message = mediaError?.code === 4
