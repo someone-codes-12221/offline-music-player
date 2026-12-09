@@ -501,8 +501,9 @@ export async function recordQualifiedListeningHistory(entry: PlaybackHistoryEntr
   const track = await trackStore.get(entry.trackId);
   if (track) {
     track.playCount = (track.playCount ?? 0) + 1;
-    if (!track.lastPlayedAt || entry.qualifiedAt! > track.lastPlayedAt) {
-      track.lastPlayedAt = entry.qualifiedAt;
+    const qualifiedAt = entry.qualifiedAt;
+    if (qualifiedAt && (!track.lastPlayedAt || qualifiedAt > track.lastPlayedAt)) {
+      track.lastPlayedAt = qualifiedAt;
     }
     await trackStore.put(track);
   }
@@ -532,10 +533,12 @@ export async function getTrackPlaybackStats(): Promise<Map<string, { playCount: 
   const database = await openLibraryDatabase();
   await ensureQualifyingPlaybackStats(database);
   const tracks = await database.getAll('tracks');
-  return new Map(
-    tracks.map((track) => [track.id, {
+  const stats = new Map<string, { playCount: number; lastPlayedAt?: string }>();
+  for (const track of tracks) {
+    stats.set(track.id, {
       playCount: track.playCount ?? 0,
-      lastPlayedAt: track.lastPlayedAt,
-    }]),
-  );
+      ...(track.lastPlayedAt ? { lastPlayedAt: track.lastPlayedAt } : {}),
+    });
+  }
+  return stats;
 }
