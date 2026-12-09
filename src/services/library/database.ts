@@ -407,30 +407,61 @@ export async function getAllTrackResumePositions(): Promise<TrackResumePosition[
   return database.getAll('resume');
 }
 
-export async function startListeningHistory(trackId: string): Promise<string> {
+function isQualifyingHistoryEntry(entry: PlaybackHistoryEntry): boolean {
+  return Boolean(
+    entry.qualifiedAt &&
+    Number.isFinite(entry.totalDurationMs) &&
+    (entry.totalDurationMs ?? 0) > 0 &&
+    Number.isFinite(entry.listenedMs) &&
+    entry.listenedMs >= (entry.totalDurationMs ?? Number.POSITIVE_INFINITY) * 0.75,
+  );
+}
+
+/**
+ * Inserts one qualifying session and updates the track's qualifying play count
+ * in the same transaction. The session ID is stable for the lifetime of one
+ * playback session, so a repeated threshold event cannot create a second play.
+ */
+export async function recordQualifiedListeningHistory(entry: PlaybackHistoryEntry): Promise<void> {
+  if (!isQualifyingHistoryEntry(entry)) return;
+
   const database = await openLibraryDatabase();
-  const id = globalThis.crypto?.randomUUID?.() ?? 'play-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-  const startedAt = new Date().toISOString();
   const transaction = database.transaction(['tracks', 'history'], 'readwrite');
   const trackStore = transaction.objectStore('tracks');
   const historyStore = transaction.objectStore('history');
-  const track = await trackStore.get(trackId);
+  const existing = await historyStore.get(entry.id);
+
+  if (existing) {
+    await transaction.done;
+    return;
+  }
+
+  await historyStore.add({
+    ...entry,
+    artistIds: entry.artistIds ? [...entry.artistIds] : undefined,
+    completed: Boolean(entry.completed),
+  });
+
+  const track = await trackStore.get(entry.trackId);
   if (track) {
-    track.lastPlayedAt = startedAt;
-    track.playCount = (track.playCount ?? 0) + 1;
+    const trackHistory = await historyStore.index('by-track').getAll(entry.trackId);
+    const qualifying = trackHistory.filter(isQualifyingHistoryEntry);
+    track.playCount = qualifying.length;
+    const latest = qualifying.reduce<string | undefined>((value, item) => {
+      const candidate = item.qualifiedAt;
+      return candidate && (!value || candidate > value) ? candidate : value;
+    }, undefined);
+    track.lastPlayedAt = latest;
     await trackStore.put(track);
   }
-  await Promise.all([
-    historyStore.put({ id, trackId, startedAt, listenedMs: 0, completed: false }),
-    transaction.done,
-  ]);
-  return id;
+
+  await transaction.done;
 }
 
 export async function updateListeningHistory(id: string, listenedMs: number, completed: boolean): Promise<void> {
   const database = await openLibraryDatabase();
   const entry = await database.get('history', id);
-  if (!entry) return;
+  if (!entry || !isQualifyingHistoryEntry(entry)) return;
   entry.listenedMs = Math.max(entry.listenedMs, listenedMs);
   entry.completed = entry.completed || completed;
   await database.put('history', entry);
@@ -439,11 +470,27 @@ export async function updateListeningHistory(id: string, listenedMs: number, com
 export async function getListeningHistory(limit = 100): Promise<PlaybackHistoryEntry[]> {
   const database = await openLibraryDatabase();
   const entries = await database.getAll('history');
-  return entries.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, limit);
+  return entries
+    .filter(isQualifyingHistoryEntry)
+    .sort((a, b) => (b.qualifiedAt ?? b.startedAt).localeCompare(a.qualifiedAt ?? a.startedAt))
+    .slice(0, Math.max(0, limit));
 }
 
 export async function getTrackPlaybackStats(): Promise<Map<string, { playCount: number; lastPlayedAt?: string }>> {
   const database = await openLibraryDatabase();
-  const tracks = await database.getAll('tracks');
-  return new Map(tracks.map((track) => [track.id, { playCount: track.playCount ?? 0, lastPlayedAt: track.lastPlayedAt }]));
+  const [tracks, history] = await Promise.all([
+    database.getAll('tracks'),
+    database.getAll('history'),
+  ]);
+  const stats = new Map(tracks.map((track) => [track.id, { playCount: 0 }]));
+  for (const entry of history) {
+    if (!isQualifyingHistoryEntry(entry)) continue;
+    const stat = stats.get(entry.trackId) ?? { playCount: 0 };
+    stat.playCount += 1;
+    if (entry.qualifiedAt && (!('lastPlayedAt' in stat) || entry.qualifiedAt > (stat.lastPlayedAt ?? ''))) {
+      Object.assign(stat, { lastPlayedAt: entry.qualifiedAt });
+    }
+    stats.set(entry.trackId, stat);
+  }
+  return stats;
 }
