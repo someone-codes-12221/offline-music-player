@@ -66,7 +66,7 @@ Database: `local-audio-library`, schema version 4. Version 2 established the lib
 | artwork | Deduplicated local artwork Blobs |
 | preferences | Excluded track/file keys, album/artist favourites and recent searches |
 | playback | Current track, ordered queue, shuffle/repeat modes, volume and speed |
-| history | Actual local playback-start events and measured listening duration |
+| history | Threshold-qualified listening sessions with metadata snapshots and measured listened duration; legacy start rows are retained but excluded from counts |
 | resume | Last saved playback position per track |
 | playbackOptions | Resume-position preference and reserved transition options |
 
@@ -95,7 +95,7 @@ When playback begins, the engine fetches only the StoredAudioSource record keyed
 - Blob source: play the Blob already stored by the Phase 2 fallback importer. Playback does not make another copy.
 - Missing, revoked or unavailable sources become explicit playback errors. The engine does not silently rescan or re-import the library.
 
-The temporary audio URL is revoked when a different track replaces it and when the service is disposed. There is no per-track audio element. The audio source is not uploaded or added to the service-worker cache. The engine saves position checkpoints to resume, starts local history only after the browser reports actual playback, and writes measured listening time to history. Listening duration is accumulated from real audio time updates and flushed on pause, track change, completion and service disposal; resuming a paused track does not create a second play event.
+The temporary audio URL is revoked when a different track replaces it and when the service is disposed. There is no per-track audio element. The audio source is not uploaded or added to the service-worker cache. The engine saves position checkpoints to resume and measures continuous media-time progress only after the browser reports actual playback. It writes a history row only when measured listening reaches 75% of the active resource's verified duration. Seeking, paused time and buffering gaps are excluded; pause/resume remains one session, while a replay starts a new session. Progress is flushed on threshold, pause, track change, completion and service disposal.
 
 Track changes use a monotonically increasing load generation and the active object URL as the media identity. Selecting a new track immediately publishes its ID and clears position/duration before any asynchronous source lookup. Outgoing resume/history writes do not block the incoming source. Resume positions are read into an in-memory cache during service initialization, so a track switch can restore its position without waiting on IndexedDB after assigning the source. The single audio element receives a play() request immediately after the new source is assigned; its promise is observed and either confirms playback or exposes a clear retryable error, including browser autoplay blocking. Timeline and transport events are accepted only for the current source after it reaches HAVE_METADATA; cached tag duration is not used as the active playback duration. This prevents late metadata/time/error/ended events from a previous source from overwriting the new track's display. Buffering ends on the active source's canplay event, and seeking is disabled until the active source's metadata is ready.
 
@@ -124,3 +124,12 @@ Capacitor remains uninstalled. Keep scanning, persistence, and metadata access b
 ## Styling system
 
 styles/tokens.css defines semantic colour, typography, spacing, shape, depth and motion tokens. styles/motion.css provides shared transitions and reduced-motion overrides. Feature CSS contains layout-specific rules only.
+
+
+## Qualifying listening history
+
+The listening-history measurement helper is used by the existing `WebPlaybackService`; it is not another playback engine or audio element. A session begins on the active resource's `playing` event only when the browser reports a finite, positive media duration. Progress is credited from continuous media-time movement bounded by elapsed monotonic time and the current playback rate. The service resets its measurement baseline on pause, buffering and seeking boundaries, so a position jump cannot be mistaken for listened time.
+
+At 75% of the captured duration, the service writes one event to the existing `history` store using a session-unique ID. The write and the track's qualifying play-count update share one IndexedDB transaction. Further progress and natural completion update that event; a replay gets a new ID and must qualify again. A missing or unreliable duration never produces a counted play.
+
+No IndexedDB schema bump is needed: the version-4 `history` store already has the required key and track/time indexes, and the additional duration, qualification timestamp and metadata snapshot are additive fields on its records. Existing pre-threshold history rows are kept and are excluded from qualifying-history queries and play-count statistics. No history rows are automatically deleted.
