@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryTrack } from '../../types/library';
@@ -39,6 +39,7 @@ function renderAppShell(currentTrack: LibraryTrack | null) {
           <Route index element={<p>Home page</p>} />
           <Route path="library" element={<p>Library page</p>} />
           <Route path="search" element={<p>Search page</p>} />
+          <Route path="insights" element={<p>Insights page</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -73,6 +74,19 @@ describe('AppShell mini-player dock', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }
+  });
+
+  it('opens Listening Insights from the existing navigation panel, not the bottom navigation', () => {
+    const { container } = renderAppShell(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+
+    const quickNavigation = screen.getByRole('navigation', { name: 'Quick navigation' });
+    const insightsLink = within(quickNavigation).getByRole('link', { name: 'Listening Insights' });
+    expect(insightsLink).toHaveAttribute('href', '#/insights');
+    expect(container.querySelector('.bottom-navigation')?.textContent).not.toContain('Listening Insights');
+
+    fireEvent.click(insightsLink);
+    expect(screen.getByText('Insights page')).toBeInTheDocument();
   });
 
   it('removes the dock and reserved page space when no track is playing', () => {
