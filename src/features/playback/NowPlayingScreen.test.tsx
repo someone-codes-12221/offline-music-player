@@ -125,6 +125,49 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByRole('button', { name: 'Next track' })).toBeInTheDocument();
   });
 
+  it.each([
+    [0, 0],
+    [45_000, 25],
+    [90_000, 50],
+    [135_000, 75],
+    [180_000, 100],
+  ])('maps %s ms of playback to %s percent on the responsive artwork outline', (positionMs, percent) => {
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, positionMs },
+      currentTrack: track,
+      queueTracks: [track],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+
+    render(<NowPlayingScreen />);
+
+    const progress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
+    const valuePath = progress.querySelector<SVGPathElement>('.np-playing-progress__value');
+    const trackPath = progress.querySelector<SVGPathElement>('.np-playing-progress__track');
+
+    expect(progress).toHaveAttribute('aria-valuenow', String(percent));
+    expect(valuePath).toHaveAttribute('pathLength', '100');
+    expect(valuePath).toHaveAttribute('stroke-dasharray', '100');
+    expect(Number(valuePath?.getAttribute('stroke-dashoffset'))).toBeCloseTo(100 - percent);
+    expect(valuePath).toHaveAttribute('stroke', 'var(--player-artwork-accent)');
+    expect(valuePath?.getAttribute('d')).toBe(trackPath?.getAttribute('d'));
+    expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue(String(positionMs));
+  });
+
+  it('uses a normalized SVG viewport that scales with the artwork instead of measuring fixed pixels', () => {
+    render(<NowPlayingScreen />);
+
+    const progress = screen.getByRole('progressbar', { name: 'Artwork playback progress' });
+    expect(progress).toHaveAttribute('viewBox', '0 0 100 100');
+    expect(progress).toHaveAttribute('preserveAspectRatio', 'none');
+    expect(progress.parentElement).toHaveClass('np-playing-artwork-wrap');
+  });
+
   it('keeps advanced settings out of the main player until requested', () => {
     render(<NowPlayingScreen />);
 
@@ -240,7 +283,7 @@ describe('NowPlayingScreen', () => {
   });
 
 
-  it('uses the current artwork accent for the playback timeline without owning playback time', async () => {
+  it('uses the current cover accent for both the artwork outline and playback timeline', async () => {
     mockedGetArtworkAccent.mockResolvedValueOnce({ hue: 188, saturation: 54 });
     const artworkTrack = { ...track, artworkId: 'teal-cover' } as LibraryTrack;
     mockedUsePlayback.mockReturnValue({
@@ -263,6 +306,8 @@ describe('NowPlayingScreen', () => {
     });
 
     expect(dialog.style.getPropertyValue('--player-artwork-accent-saturation')).toBe('54%');
+    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' })
+      .querySelector('.np-playing-progress__value')).toHaveAttribute('stroke', 'var(--player-artwork-accent)');
     expect(dialog.style.getPropertyValue('--timeline-progress')).toBe(((30_000 / 180_000) * 100) + '%');
     expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue('30000');
     expect(mockedGetArtworkAccent).toHaveBeenCalledWith('teal-cover');
