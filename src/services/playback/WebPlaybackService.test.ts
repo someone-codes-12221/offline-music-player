@@ -140,6 +140,11 @@ async function saveTrack(track: LibraryTrack): Promise<void> {
   });
 }
 
+function advancePlayback(audio: TestAudio, seconds: number): void {
+  vi.advanceTimersByTime(seconds * 1000);
+  audio.setPosition(audio.currentTime + seconds);
+}
+
 beforeEach(async () => {
   await resetDatabaseConnectionForTests();
   await deleteDB('local-audio-library');
@@ -158,6 +163,7 @@ afterEach(async () => {
   service = undefined;
   await resetDatabaseConnectionForTests();
   await deleteDB('local-audio-library');
+  vi.useRealTimers();
 });
 
 describe('WebPlaybackService', () => {
@@ -371,34 +377,46 @@ describe('WebPlaybackService', () => {
     expect(service.getState().status).toBe('playing');
   });
 
-  it('flushes measured listening time on pause without counting resume as a new play', async () => {
+  it('records exactly one qualifying play when continuous listening reaches 75 percent', async () => {
+    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio();
     service = new WebPlaybackService(audio);
     await service.initialize();
     await service.playContext([firstTrack], firstTrack.id);
 
-    await waitFor(async () => expect(await getListeningHistory()).toHaveLength(1));
-    for (const currentTime of [2, 4, 6, 8, 10, 12]) {
-      audio.currentTime = currentTime;
-      audio.dispatchEvent(new Event('timeupdate'));
-    }
+    advancePlayback(audio, 89);
     await service.pause();
-
-    await waitFor(async () => {
-      const history = await getListeningHistory();
-      expect(history[0]?.listenedMs).toBe(12_000);
-    });
+    expect(await getListeningHistory()).toHaveLength(0);
 
     await service.play();
-    await waitFor(async () => {
-      const stats = await getTrackPlaybackStats();
-      expect(stats.get(firstTrack.id)?.playCount).toBe(1);
+    advancePlayback(audio, 1);
+    await service.pause();
+
+    let history = await getListeningHistory();
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      trackId: firstTrack.id,
+      title: firstTrack.title,
+      artist: firstTrack.artist,
+      album: firstTrack.album,
+      listenedMs: 90_000,
+      totalDurationMs: 120_000,
+      completed: false,
     });
-    expect(await getListeningHistory()).toHaveLength(1);
+    expect(history[0]?.qualifiedAt).toBeTruthy();
+    expect((await getTrackPlaybackStats()).get(firstTrack.id)?.playCount).toBe(1);
+
+    await service.play();
+    advancePlayback(audio, 15);
+    await service.pause();
+    history = await getListeningHistory();
+    expect(history).toHaveLength(1);
+    expect(history[0]?.listenedMs).toBe(105_000);
   });
 
-  it('flushes listening time when skipping before the periodic history write', async () => {
+  it('does not record a track skipped before the 75 percent threshold', async () => {
+    vi.useFakeTimers();
     await saveTrack(firstTrack);
     await saveTrack(secondTrack);
     const audio = createAudio();
@@ -406,30 +424,98 @@ describe('WebPlaybackService', () => {
     await service.initialize();
     await service.playContext([firstTrack, secondTrack], firstTrack.id);
 
-    await waitFor(async () => expect(await getListeningHistory()).toHaveLength(1));
-    for (const currentTime of [1, 2, 3, 4]) {
-      audio.currentTime = currentTime;
-      audio.dispatchEvent(new Event('timeupdate'));
-    }
+    advancePlayback(audio, 60);
     await service.skipToNext();
 
-    await waitFor(async () => expect(await getListeningHistory()).toHaveLength(2));
-    const firstHistory = (await getListeningHistory()).find((entry) => entry.trackId === firstTrack.id);
-    expect(firstHistory?.listenedMs).toBe(4_000);
+    expect(service.getState().currentTrackId).toBe(secondTrack.id);
+    expect(await getListeningHistory()).toHaveLength(0);
+    expect((await getTrackPlaybackStats()).get(firstTrack.id)?.playCount).toBe(0);
   });
 
-  it('records actual playback starts in local track statistics and history', async () => {
+  it('preserves the same listening session across pause and resume', async () => {
+    vi.useFakeTimers();
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    advancePlayback(audio, 45);
+    await service.pause();
+    expect(await getListeningHistory()).toHaveLength(0);
+
+    await service.play();
+    advancePlayback(audio, 45);
+    await service.pause();
+
+    expect(await getListeningHistory()).toHaveLength(1);
+    expect((await getTrackPlaybackStats()).get(firstTrack.id)?.playCount).toBe(1);
+  });
+
+  it('does not let a forward seek bypass the listening threshold', async () => {
+    vi.useFakeTimers();
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    advancePlayback(audio, 20);
+    await service.seek(100_000);
+    expect(await getListeningHistory()).toHaveLength(0);
+
+    advancePlayback(audio, 20);
+    await service.pause();
+    expect(await getListeningHistory()).toHaveLength(0);
+
+    await service.seek(20_000);
+    await service.play();
+    advancePlayback(audio, 50);
+    await service.pause();
+
+    const history = await getListeningHistory();
+    expect(history).toHaveLength(1);
+    expect(history[0]?.listenedMs).toBe(90_000);
+  });
+
+  it('records a replay as a new play only after the new session qualifies', async () => {
+    vi.useFakeTimers();
+    await saveTrack(firstTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    advancePlayback(audio, 90);
+    await service.pause();
+    expect(await getListeningHistory()).toHaveLength(1);
+
+    await service.playTrack(firstTrack, [firstTrack]);
+    advancePlayback(audio, 89);
+    await service.pause();
+    expect(await getListeningHistory()).toHaveLength(1);
+
+    await service.play();
+    advancePlayback(audio, 1);
+    await service.pause();
+    expect(await getListeningHistory()).toHaveLength(2);
+    expect((await getTrackPlaybackStats()).get(firstTrack.id)?.playCount).toBe(2);
+  });
+
+  it('keeps qualified listening history after the playback service is reloaded', async () => {
+    vi.useFakeTimers();
     await saveTrack(firstTrack);
     service = new WebPlaybackService(createAudio());
     await service.initialize();
     await service.playContext([firstTrack], firstTrack.id);
+    advancePlayback((service as unknown as { audio: TestAudio }).audio, 90);
+    await service.pause();
 
-    await waitFor(async () => {
-      const stats = await getTrackPlaybackStats();
-      expect(stats.get(firstTrack.id)?.playCount).toBe(1);
-    });
-    const history = await getListeningHistory();
-    expect(history[0]?.trackId).toBe(firstTrack.id);
+    expect(await getListeningHistory()).toHaveLength(1);
+    await service.destroy();
+    service = new WebPlaybackService(createAudio());
+    await service.initialize();
+    expect(await getListeningHistory()).toHaveLength(1);
   });
 
   it('reports a missing local source instead of pretending playback started', async () => {
