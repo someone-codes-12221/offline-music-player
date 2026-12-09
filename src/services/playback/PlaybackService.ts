@@ -20,6 +20,8 @@ export interface SleepTimerRequest {
  */
 export interface PlaybackService {
   getState(): PlaybackState;
+  /** Normalized progress read from the active media source (0–1). */
+  getPlaybackProgress(): number;
   getCurrentTrack(): LibraryTrack | null;
   getQueueTracks(): LibraryTrack[];
   getOptions(): PlaybackOptions;
