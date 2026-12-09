@@ -426,7 +426,7 @@ function startMorph(
     pointerEvents: 'none',
     transformOrigin: 'top left',
     transform: flip.from,
-    willChange: 'transform, clip-path',
+    willChange: 'transform',
     border: from.visual.border,
     borderRadius: from.visual.borderRadius,
     boxShadow: from.visual.boxShadow,
