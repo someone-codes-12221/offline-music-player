@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowDown, AudioLines, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
   Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
@@ -12,6 +12,9 @@ import type { RepeatMode, ShuffleMode } from '../../types/music';
 import { DEFAULT_ARTWORK_ACCENT, getArtworkAccent, type ArtworkAccent } from './artworkAccent';
 
 type PlayerView = 'album' | 'playing';
+
+// SVG pathLength normalizes dash calculations to the complete visible path.
+const ARTWORK_PROGRESS_UNITS = 100;
 
 function formatTime(valueMs: number): string {
   const seconds = Math.max(0, Math.floor((Number.isFinite(valueMs) ? valueMs : 0) / 1000));
@@ -43,8 +46,6 @@ export function NowPlayingScreen() {
     service, state, currentTrack, queueTracks, options, nowPlayingOpen, closeNowPlaying,
   } = usePlayback();
   const artworkClipId = 'now-playing-artwork-clip-' + useId().replace(/:/g, '');
-  const artworkProgressPathRef = useRef<SVGPathElement | null>(null);
-  const [artworkProgressPathLength, setArtworkProgressPathLength] = useState(0);
   const [view, setView] = useState<PlayerView>('playing');
   const [showQueue, setShowQueue] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -125,22 +126,7 @@ export function NowPlayingScreen() {
     : 0;
   // One normalized timeline value drives both the seek bar and artwork outline.
   const normalizedProgress = progress / 100;
-  const artworkProgress = normalizedProgress * 100;
-
-  useLayoutEffect(() => {
-    const path = artworkProgressPathRef.current;
-    if (!path) {
-      setArtworkProgressPathLength(0);
-      return;
-    }
-    let measuredLength = 0;
-    try {
-      measuredLength = path.getTotalLength();
-    } catch {
-      // SVG geometry measurement is unavailable in some test/rendering environments.
-    }
-    setArtworkProgressPathLength(Number.isFinite(measuredLength) && measuredLength > 0 ? measuredLength : 0);
-  }, [nowPlayingOpen, view, currentTrack?.id]);
+  const artworkProgress = normalizedProgress * ARTWORK_PROGRESS_UNITS;
 
   if (!nowPlayingOpen || !currentTrack) return null;
 
@@ -334,7 +320,7 @@ export function NowPlayingScreen() {
                   className="np-playing-artwork"
                 />
                 <div className="np-playing-artwork__shade" aria-hidden="true" />
-                <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={artworkProgress}>
+                <svg className="np-playing-progress" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Artwork playback progress" aria-valuemin={0} aria-valuemax={ARTWORK_PROGRESS_UNITS} aria-valuenow={artworkProgress}>
                   <defs>
                     <clipPath id={artworkClipId} clipPathUnits="objectBoundingBox">
                       <path d="M 0.05556 0.05556 H 0.94444 V 0.69444 C 0.94444 0.82778 0.76111 0.94444 0.5 0.94444 C 0.23889 0.94444 0.05556 0.82778 0.05556 0.69444 Z" />
@@ -343,10 +329,10 @@ export function NowPlayingScreen() {
                   <path className="np-playing-progress__track" d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20" />
                   <path
                     className="np-playing-progress__value"
-                    ref={artworkProgressPathRef}
                     d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20"
-                    strokeDasharray={artworkProgressPathLength}
-                    strokeDashoffset={artworkProgressPathLength * (1 - normalizedProgress)}
+                    pathLength={ARTWORK_PROGRESS_UNITS}
+                    strokeDasharray={ARTWORK_PROGRESS_UNITS + ' ' + ARTWORK_PROGRESS_UNITS}
+                    strokeDashoffset={ARTWORK_PROGRESS_UNITS - artworkProgress}
                   />
                 </svg>
                 {state.isBuffering || state.status === 'loading'

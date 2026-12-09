@@ -128,43 +128,40 @@ describe('NowPlayingScreen', () => {
   });
 
   it.each([
+    [0, 0],
     [45_000, 25],
     [90_000, 50],
+    [108_000, 60],
     [135_000, 75],
     [180_000, 100],
   ])('maps %s ms of playback to exactly %s percent on both progress indicators', (positionMs, percent) => {
-    const descriptor = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'getTotalLength');
-    Object.defineProperty(SVGElement.prototype, 'getTotalLength', {
-      configurable: true,
-      value: () => 500,
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, positionMs },
+      currentTrack: track,
+      queueTracks: [track],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
     });
-    try {
-      mockedUsePlayback.mockReturnValue({
-        service: service as unknown as ReturnType<typeof usePlayback>['service'],
-        state: { ...state, positionMs },
-        currentTrack: track,
-        queueTracks: [track],
-        options,
-        nowPlayingOpen: true,
-        openNowPlaying: vi.fn(),
-        closeNowPlaying,
-        playContext: vi.fn(),
-      });
-      const { container } = render(<NowPlayingScreen />);
-      const path = container.querySelector<SVGPathElement>('.np-playing-progress__value');
-      expect(path).not.toBeNull();
-      expect(path).toHaveAttribute('stroke-dasharray', '500');
-      expect(Number(path?.getAttribute('stroke-dashoffset'))).toBeCloseTo(500 * (1 - percent / 100));
-      expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
-        .toHaveAttribute('aria-valuenow', String(percent));
-      expect(screen.getByRole('slider', { name: 'Track position' }))
-        .toHaveValue(String(positionMs));
-      expect(screen.getByRole('dialog', { name: 'Now playing' }).style
-        .getPropertyValue('--timeline-progress')).toBe(percent + '%');
-    } finally {
-      if (descriptor) Object.defineProperty(SVGElement.prototype, 'getTotalLength', descriptor);
-      else delete (SVGElement.prototype as unknown as Record<string, unknown>).getTotalLength;
-    }
+
+    const { container } = render(<NowPlayingScreen />);
+    const path = container.querySelector<SVGPathElement>('.np-playing-progress__value');
+    const trackPath = container.querySelector<SVGPathElement>('.np-playing-progress__track');
+
+    expect(path).not.toBeNull();
+    expect(path).toHaveAttribute('pathLength', '100');
+    expect(path).toHaveAttribute('stroke-dasharray', '100 100');
+    expect(Number(path?.getAttribute('stroke-dashoffset'))).toBeCloseTo(100 - percent);
+    expect(path?.getAttribute('d')).toBe(trackPath?.getAttribute('d'));
+    expect(screen.getByRole('progressbar', { name: 'Artwork playback progress' }))
+      .toHaveAttribute('aria-valuenow', String(percent));
+    expect(screen.getByRole('slider', { name: 'Track position' }))
+      .toHaveValue(String(positionMs));
+    expect(screen.getByRole('dialog', { name: 'Now playing' }).style
+      .getPropertyValue('--timeline-progress')).toBe(percent + '%');
   });
 
   it('keeps advanced settings out of the main player until requested', () => {
