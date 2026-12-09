@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { LibraryTrack } from '../../types/library';
 import type { PlaybackHistoryEntry } from '../../types/music';
 import {
+  buildMusicRankings,
   calculateListeningInsights,
+  sortRankingItems,
   formatListeningDuration,
   formatChartListeningDuration,
 } from './insights';
@@ -125,5 +128,178 @@ describe('listening insights aggregation', () => {
     expect(formatListeningDuration(5_400_000)).toBe('1h 30m');
     expect(formatListeningDuration(90_000_000)).toBe('1d 1h');
     expect(formatChartListeningDuration(90 * 60_000)).toBe('1.5h');
+  });
+});
+
+
+function rankingEvent(
+  id: string,
+  trackId: string,
+  artist: string,
+  artistIds: string[],
+  album: string,
+  listenedMs: number,
+  qualifiedAt = '2026-07-15T08:00:00.000Z',
+): PlaybackHistoryEntry {
+  return {
+    id,
+    trackId,
+    startedAt: qualifiedAt,
+    qualifiedAt,
+    listenedMs,
+    totalDurationMs: listenedMs * 1.2,
+    completed: false,
+    title: trackId,
+    artist,
+    artistIds,
+    album,
+  };
+}
+
+function rankingTrack(
+  id: string,
+  title: string,
+  artist: string,
+  artistId: string,
+  album: string,
+  albumId: string,
+  artworkId?: string,
+): LibraryTrack {
+  return {
+    id,
+    uri: 'local-library://' + id,
+    title,
+    artistIds: [artistId],
+    albumId,
+    fingerprint: 'fingerprint-' + id,
+    fileName: id + '.mp3',
+    artist,
+    album,
+    albumArtist: 'Various Artists',
+    format: 'mp3',
+    fileSize: 1024,
+    isFavourite: false,
+    ...(artworkId ? { artworkId } : {}),
+  };
+}
+
+describe('music ranking aggregation', () => {
+  const libraryTracks = [
+    rankingTrack('track-a', 'Daylight', 'North Window', 'artist-north', 'Signal Studies', 'album-signal', 'art-a'),
+    rankingTrack('track-b', 'Rain Map', 'Amber Field', 'artist-amber', 'Signal Studies', 'album-signal', 'art-b'),
+    rankingTrack('track-c', 'Quiet Room', 'Amber Field', 'artist-amber', 'After Hours', 'album-after', 'art-c'),
+  ];
+  const rankingHistory = [
+    rankingEvent('a-1', 'track-a', 'North Window', ['artist-north'], 'Signal Studies', 90_000),
+    rankingEvent('a-2', 'track-a', 'North Window', ['artist-north'], 'Signal Studies', 100_000),
+    rankingEvent('b-1', 'track-b', 'Amber Field', ['artist-amber'], 'Signal Studies', 180_000),
+    rankingEvent('c-1', 'track-c', 'Amber Field', ['artist-amber'], 'After Hours', 240_000),
+  ];
+
+  it('counts qualifying sessions and listening time across tracks for artists and albums', () => {
+    const rankings = buildMusicRankings(rankingHistory, libraryTracks);
+    expect(rankings.artists.find((item) => item.key === 'id:artist-north')).toMatchObject({
+      title: 'North Window',
+      playCount: 2,
+      listeningMs: 190_000,
+      subtitle: '1 track',
+    });
+    expect(rankings.artists.find((item) => item.key === 'id:artist-amber')).toMatchObject({
+      title: 'Amber Field',
+      playCount: 2,
+      listeningMs: 420_000,
+    });
+    expect(rankings.albums.find((item) => item.key === 'id:album-signal')).toMatchObject({
+      title: 'Signal Studies',
+      playCount: 3,
+      listeningMs: 370_000,
+      artworkId: 'art-a',
+    });
+    expect(rankings.tracks.find((item) => item.key === 'track-a')).toMatchObject({
+      title: 'Daylight',
+      playCount: 2,
+      listeningMs: 190_000,
+      artworkId: 'art-a',
+    });
+  });
+
+  it('switches independently between play-count and listening-time order', () => {
+    const rankings = buildMusicRankings(rankingHistory, libraryTracks);
+    expect(rankings.tracks[0]?.key).toBe('track-a');
+    expect(sortRankingItems(rankings.tracks, 'time')[0]?.key).toBe('track-c');
+    expect(sortRankingItems(rankings.albums, 'time')[0]?.key).toBe('id:album-after');
+  });
+
+  it('uses deterministic name and key tie-breakers for equal statistics', () => {
+    const items = [
+      { key: 'z-key', title: 'Zulu', subtitle: '', playCount: 2, listeningMs: 100_000 },
+      { key: 'b-key', title: 'Beta', subtitle: '', playCount: 2, listeningMs: 100_000 },
+      { key: 'a-key', title: 'Alpha', subtitle: '', playCount: 2, listeningMs: 100_000 },
+    ];
+    expect(sortRankingItems(items, 'plays').map((item) => item.title)).toEqual(['Alpha', 'Beta', 'Zulu']);
+  });
+
+  it('retains snapshot metadata and ranks a track after its library record is deleted', () => {
+    const archived = rankingEvent(
+      'archived-play',
+      'deleted-track',
+      'Archived Artist',
+      ['archived-artist'],
+      'Old Record',
+      150_000,
+    );
+    const rankings = buildMusicRankings([archived], []);
+    expect(rankings.tracks[0]).toMatchObject({
+      title: 'deleted-track',
+      subtitle: 'Archived Artist · Old Record',
+      playCount: 1,
+      listeningMs: 150_000,
+    });
+    expect(rankings.artists[0]).toMatchObject({
+      title: 'Archived Artist',
+      playCount: 1,
+    });
+    expect(rankings.albums[0]).toMatchObject({
+      title: 'Old Record',
+      playCount: 1,
+    });
+  });
+
+  it('limits rankings to the same qualifying events selected by the dashboard date filter', () => {
+    const yesterday = rankingEvent(
+      'yesterday-play',
+      'track-b',
+      'Amber Field',
+      ['artist-amber'],
+      'Signal Studies',
+      180_000,
+      '2026-07-14T08:00:00.000Z',
+    );
+    const selected = calculateListeningInsights(
+      [...rankingHistory, yesterday],
+      'today',
+      now,
+      custom,
+    );
+    const rankings = buildMusicRankings(selected.filteredHistory, libraryTracks);
+    expect(selected.filteredHistory).toHaveLength(3);
+    expect(rankings.tracks.some((item) => item.key === 'track-b')).toBe(true);
+    expect(rankings.tracks.find((item) => item.key === 'track-b')?.playCount).toBe(1);
+  });
+
+  it('skips unavailable artist and album labels without failing track rankings', () => {
+    const incomplete: PlaybackHistoryEntry = {
+      id: 'incomplete',
+      trackId: 'track-without-tags',
+      startedAt: '2026-07-15T08:00:00.000Z',
+      qualifiedAt: '2026-07-15T08:00:00.000Z',
+      listenedMs: 90_000,
+      totalDurationMs: 100_000,
+      completed: false,
+    };
+    const rankings = buildMusicRankings([incomplete], []);
+    expect(rankings.tracks[0]?.title).toBe('Unknown Track');
+    expect(rankings.artists).toHaveLength(0);
+    expect(rankings.albums).toHaveLength(0);
   });
 });
