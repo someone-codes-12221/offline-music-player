@@ -196,7 +196,7 @@ function parseRadius(value: string, width: number, height: number): { x: number;
   };
 }
 
-function roundedSquarePath(width: number, height: number, radiusX: number, radiusY: number): string {
+export function roundedSquarePath(width: number, height: number, radiusX: number, radiusY: number): string {
   const rx = Math.min(Math.max(radiusX, 0), width / 2);
   const ry = Math.min(Math.max(radiusY, 0), height / 2);
   const k = 0.5522847498;
