@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useMemo, useState, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import {
   ArrowDown, AudioLines, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
   Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
@@ -43,6 +43,8 @@ export function NowPlayingScreen() {
     service, state, currentTrack, queueTracks, options, nowPlayingOpen, closeNowPlaying,
   } = usePlayback();
   const artworkClipId = 'now-playing-artwork-clip-' + useId().replace(/:/g, '');
+  const artworkProgressPathRef = useRef<SVGPathElement | null>(null);
+  const [artworkProgressPathLength, setArtworkProgressPathLength] = useState(0);
   const [view, setView] = useState<PlayerView>('playing');
   const [showQueue, setShowQueue] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -121,9 +123,19 @@ export function NowPlayingScreen() {
   const progress = timelineDurationMs > 0
     ? (timelinePositionMs / timelineDurationMs) * 100
     : 0;
-  const artworkProgress = timelineMatchesTrack
-    ? Math.min(100, Math.max(0, service.getPlaybackProgress() * 100))
-    : 0;
+  // One normalized timeline value drives both the seek bar and artwork outline.
+  const normalizedProgress = progress / 100;
+  const artworkProgress = normalizedProgress * 100;
+
+  useLayoutEffect(() => {
+    const path = artworkProgressPathRef.current;
+    if (!path) {
+      setArtworkProgressPathLength(0);
+      return;
+    }
+    const measuredLength = path.getTotalLength();
+    setArtworkProgressPathLength(Number.isFinite(measuredLength) && measuredLength > 0 ? measuredLength : 0);
+  }, [nowPlayingOpen, view, currentTrack?.id]);
 
   if (!nowPlayingOpen || !currentTrack) return null;
 
@@ -326,10 +338,10 @@ export function NowPlayingScreen() {
                   <path className="np-playing-progress__track" d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20" />
                   <path
                     className="np-playing-progress__value"
+                    ref={artworkProgressPathRef}
                     d="M 20 20 V 250 C 20 298 86 340 180 340 C 274 340 340 298 340 250 V 20"
-                    pathLength="100"
-                    strokeDasharray="100"
-                    strokeDashoffset={100 - artworkProgress}
+                    strokeDasharray={artworkProgressPathLength}
+                    strokeDashoffset={artworkProgressPathLength * (1 - normalizedProgress)}
                   />
                 </svg>
                 {state.isBuffering || state.status === 'loading'
