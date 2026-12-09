@@ -71,6 +71,8 @@ export interface LibraryPreferences {
   favouriteAlbumIds: string[];
   favouriteArtistIds: string[];
   recentSearches: string[];
+  /** One-time marker for the 75% listening-history statistics migration. */
+  listeningHistoryVersion?: number;
 }
 
 export interface LibrarySnapshot {
