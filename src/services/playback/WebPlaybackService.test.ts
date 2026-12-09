@@ -49,6 +49,7 @@ const thirdTrack: LibraryTrack = {
 let service: WebPlaybackService | undefined;
 let revoke: ReturnType<typeof vi.fn>;
 let objectUrlCounter = 0;
+let elapsedPlaybackMs = 0;
 
 interface TestAudio extends HTMLAudioElement {
   setMetadata(durationSeconds: number): void;
@@ -141,7 +142,7 @@ async function saveTrack(track: LibraryTrack): Promise<void> {
 }
 
 function advancePlayback(audio: TestAudio, seconds: number): void {
-  vi.advanceTimersByTime(seconds * 1000);
+  elapsedPlaybackMs += seconds * 1000;
   audio.setPosition(audio.currentTime + seconds);
 }
 
@@ -151,6 +152,8 @@ beforeEach(async () => {
   await openLibraryDatabase();
   revoke = vi.fn();
   objectUrlCounter = 0;
+  elapsedPlaybackMs = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => elapsedPlaybackMs);
   Object.defineProperty(URL, 'createObjectURL', {
     configurable: true,
     value: vi.fn(() => 'blob:local-audio-test-' + (++objectUrlCounter)),
@@ -163,7 +166,7 @@ afterEach(async () => {
   service = undefined;
   await resetDatabaseConnectionForTests();
   await deleteDB('local-audio-library');
-  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('WebPlaybackService', () => {
@@ -378,7 +381,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('records exactly one qualifying play when continuous listening reaches 75 percent', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio();
     service = new WebPlaybackService(audio);
@@ -416,7 +418,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('does not record a track skipped before the 75 percent threshold', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     await saveTrack(secondTrack);
     const audio = createAudio();
@@ -433,7 +434,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('preserves the same listening session across pause and resume', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio();
     service = new WebPlaybackService(audio);
@@ -453,7 +453,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('does not let a forward seek bypass the listening threshold', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio();
     service = new WebPlaybackService(audio);
@@ -479,7 +478,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('does not count a track when the active audio duration is unknown or infinite', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio(false);
     service = new WebPlaybackService(audio);
@@ -496,7 +494,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('records a replay as a new play only after the new session qualifies', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio();
     service = new WebPlaybackService(audio);
@@ -520,7 +517,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('treats Previous from the middle of a track as a separate replay session', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio();
     service = new WebPlaybackService(audio);
@@ -542,7 +538,6 @@ describe('WebPlaybackService', () => {
   });
 
   it('keeps qualified listening history after the playback service is reloaded', async () => {
-    vi.useFakeTimers();
     await saveTrack(firstTrack);
     const audio = createAudio();
     service = new WebPlaybackService(audio);
