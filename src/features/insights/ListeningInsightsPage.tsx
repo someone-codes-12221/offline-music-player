@@ -140,7 +140,7 @@ function RankingSection({
         </div>
       )}
 
-      {!expanded && items.length > 5 ? (
+      {!expanded && items.length > 0 ? (
         <button
           className="insights-ranking-view-all"
           type="button"
