@@ -714,6 +714,13 @@
   align-self: center;
   isolation: isolate;
 }
+.np-playing-artwork-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
 .np-playing-artwork {
   width: 100%;
   height: 100%;
@@ -736,30 +743,7 @@
   background: linear-gradient(180deg, transparent 48%, rgb(4 6 6 / 9%) 72%, rgb(4 6 6 / 54%) 100%);
   pointer-events: none;
 }
-.np-playing-progress {
-  position: absolute;
-  z-index: 2;
-  inset: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
-  overflow: visible;
-  pointer-events: none;
-}
-.np-playing-progress path {
-  fill: none;
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
-}
-.np-playing-progress__track {
-  stroke: rgb(241 240 235 / 36%);
-}
-.np-playing-progress__value {
-  stroke: var(--color-accent-strong);
-  stroke-linecap: round;
-  transition: none;
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-accent-strong) 55%, transparent));
-}
-.np-playing-track {
+primary overlay css.np-playing-track {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -1050,7 +1034,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .np-view-switch button,
-  .np-playing-progress__value { transition: none; }
+  reduced motion selector
 }
 
 /* Now Playing layout and artwork-derived timeline polish. */
@@ -1085,28 +1069,7 @@
   object-position: center;
 }
 
-.np-playing-progress {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.np-playing-progress path {
-  stroke-width: 2.5;
-}
-
-.np-playing-progress__track {
-  stroke: var(--color-border-strong);
-  stroke-linecap: round;
-}
-
-.np-playing-progress__value {
-  stroke: var(--player-artwork-accent);
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--player-artwork-accent) 55%, transparent));
-  transition: stroke 420ms ease, filter 420ms ease;
-}
-
+duplicate overlay styles
 
 .np-playing-timeline input[type="range"] {
   display: block;
@@ -1194,7 +1157,7 @@
   }
 }
 
-/* Clip the artwork pixels and their shade to the same U-shaped silhouette as the progress path. */
+/* Keep the artwork clip-path definition available independently of playback progress. */
 .np-playing-artwork {
   clip-path: var(--player-artwork-clip-path, inset(0 round 17px 17px 64px 64px));
 }
