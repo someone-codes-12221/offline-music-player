@@ -195,6 +195,35 @@ describe('WebPlaybackService', () => {
     expect(service.getState().status).toBe('playing');
   });
 
+  it('reads artwork progress from the active audio element through pause, resume, seek and track changes', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+
+    audio.setPosition(30);
+    expect(service.getPlaybackProgress()).toBe(0.25);
+
+    await service.pause();
+    expect(service.getPlaybackProgress()).toBe(0.25);
+
+    await service.play();
+    expect(service.getPlaybackProgress()).toBe(0.25);
+
+    await service.seek(60_000);
+    expect(service.getPlaybackProgress()).toBe(0.5);
+
+    const nextTrack = service.skipToNext();
+    expect(service.getPlaybackProgress()).toBe(0);
+    await nextTrack;
+    expect(service.getPlaybackProgress()).toBe(0);
+
+    audio.setPosition(90);
+    expect(service.getPlaybackProgress()).toBe(0.75);
+  });
+
   it('supports previous-track navigation and automatically plays each selected track', async () => {
     await saveTrack(firstTrack);
     await saveTrack(secondTrack);
