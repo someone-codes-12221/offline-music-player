@@ -128,6 +128,36 @@ describe('NowPlayingScreen', () => {
     expect(screen.getByRole('button', { name: 'Next track' })).toBeInTheDocument();
   });
 
+  it('uses the supplied 3:04 of 4:01 reference position for both progress indicators', () => {
+    const positionMs = 184_000;
+    const durationMs = 241_000;
+    const expectedProgress = positionMs / durationMs;
+
+    mockedUsePlayback.mockReturnValue({
+      service: service as unknown as ReturnType<typeof usePlayback>['service'],
+      state: { ...state, positionMs, durationMs },
+      currentTrack: track,
+      queueTracks: [track],
+      options,
+      nowPlayingOpen: true,
+      openNowPlaying: vi.fn(),
+      closeNowPlaying,
+      playContext: vi.fn(),
+    });
+
+    render(<NowPlayingScreen />);
+
+    const canvas = screen.getByRole('progressbar', { name: 'Artwork playback progress' })
+      .parentElement?.querySelector<HTMLCanvasElement>('.np-playing-progress-canvas');
+    const dialog = screen.getByRole('dialog', { name: 'Now playing' });
+
+    expect(Number(canvas?.getAttribute('data-progress'))).toBeCloseTo(expectedProgress, 12);
+    expect(Number(screen.getByRole('progressbar', { name: 'Artwork playback progress' })
+      .getAttribute('aria-valuenow'))).toBeCloseTo(expectedProgress * 100, 10);
+    expect(dialog.style.getPropertyValue('--timeline-progress')).toBe((expectedProgress * 100) + '%');
+    expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue(String(positionMs));
+  });
+
   it.each([
     [0, 0],
     [45_000, 25],

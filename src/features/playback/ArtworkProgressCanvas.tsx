@@ -18,12 +18,14 @@ function strokePoints(
   context: CanvasRenderingContext2D,
   points: readonly ArtworkPathPoint[],
 ): void {
-  if (!points.length) return;
+  const firstPoint = points[0];
+  if (!firstPoint) return;
 
   context.beginPath();
-  context.moveTo(points[0].x, points[0].y);
+  context.moveTo(firstPoint.x, firstPoint.y);
   for (let index = 1; index < points.length; index += 1) {
-    context.lineTo(points[index].x, points[index].y);
+    const point = points[index];
+    if (point) context.lineTo(point.x, point.y);
   }
   context.stroke();
 }

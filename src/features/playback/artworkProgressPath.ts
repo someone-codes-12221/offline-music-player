@@ -67,7 +67,7 @@ export function createArtworkPathPoints(): ArtworkPathPoint[] {
   return coordinates.map((point, index) => {
     if (index > 0) {
       const previous = coordinates[index - 1];
-      distance += Math.hypot(point.x - previous.x, point.y - previous.y);
+      if (previous) distance += Math.hypot(point.x - previous.x, point.y - previous.y);
     }
     return { ...point, distance };
   });
@@ -83,7 +83,8 @@ export function normalizeArtworkProgress(progress: number): number {
 export function getArtworkPathLength(
   points: readonly ArtworkPathPoint[] = ARTWORK_PROGRESS_POINTS,
 ): number {
-  return points.length ? points[points.length - 1].distance : 0;
+  const lastPoint = points[points.length - 1];
+  return lastPoint?.distance ?? 0;
 }
 
 /**
@@ -94,13 +95,14 @@ export function getPartialArtworkPath(
   progress: number,
   points: readonly ArtworkPathPoint[] = ARTWORK_PROGRESS_POINTS,
 ): ArtworkPathPoint[] {
-  if (!points.length) return [];
+  const firstPoint = points[0];
+  if (!firstPoint) return [];
 
   const normalizedProgress = normalizeArtworkProgress(progress);
-  if (normalizedProgress === 0) return [{ ...points[0] }];
+  if (normalizedProgress === 0) return [{ ...firstPoint }];
 
   const totalLength = getArtworkPathLength(points);
-  if (!Number.isFinite(totalLength) || totalLength <= 0) return [{ ...points[0] }];
+  if (!Number.isFinite(totalLength) || totalLength <= 0) return [{ ...firstPoint }];
   if (normalizedProgress === 1) return points.map((point) => ({ ...point }));
 
   const targetDistance = normalizedProgress * totalLength;
@@ -109,6 +111,7 @@ export function getPartialArtworkPath(
   for (let index = 1; index < points.length; index += 1) {
     const previous = points[index - 1];
     const current = points[index];
+    if (!previous || !current) continue;
 
     if (current.distance < targetDistance) {
       partial.push({ ...current });

@@ -80,16 +80,16 @@ describe('ArtworkProgressCanvas', () => {
     expect(canvas).toHaveAttribute('data-progress', '0');
     expect(canvas).toHaveAttribute('aria-hidden', 'true');
     expect(drawnPaths).toHaveLength(1);
-    expect(drawnPaths[0][0]).toEqual({ x: 20, y: 20 });
-    expect(drawnPaths[0][drawnPaths[0].length - 1]).toEqual({ x: 340, y: 20 });
+    expect(drawnPaths[0]![0]!).toEqual({ x: 20, y: 20 });
+    expect(drawnPaths[0]![drawnPaths[0]!.length - 1]!).toEqual({ x: 340, y: 20 });
   });
 
   it('draws the complete active path at 100 percent', () => {
     render(<ArtworkProgressCanvas progress={1} />);
 
     expect(drawnPaths).toHaveLength(2);
-    expect(drawnPaths[1][0]).toEqual({ x: 20, y: 20 });
-    expect(drawnPaths[1][drawnPaths[1].length - 1]).toEqual({ x: 340, y: 20 });
+    expect(drawnPaths[1]![0]!).toEqual({ x: 20, y: 20 });
+    expect(drawnPaths[1]![drawnPaths[1]!.length - 1]!).toEqual({ x: 340, y: 20 });
   });
 
   it('redraws with the new supplied progress and keeps the active path on the sampled geometry', () => {
@@ -100,7 +100,7 @@ describe('ArtworkProgressCanvas', () => {
     rerender(<ArtworkProgressCanvas progress={0.6} />);
     expect(container.querySelector('canvas')).toHaveAttribute('data-progress', '0.6');
     expect(drawnPaths).toHaveLength(4);
-    expect(drawnPaths[3][drawnPaths[3].length - 1].x).toBeGreaterThan(20);
+    expect(drawnPaths[3]![drawnPaths[3]!.length - 1]!.x).toBeGreaterThan(20);
   });
 
   it('uses CSS bounds and device pixel ratio for its backing-store size and redraws on resize', () => {
@@ -119,7 +119,7 @@ describe('ArtworkProgressCanvas', () => {
     );
 
     const clearCount = vi.mocked(context.clearRect).mock.calls.length;
-    MockResizeObserver.instances[0].trigger();
+    MockResizeObserver.instances[0]!.trigger();
     expect(vi.mocked(context.clearRect).mock.calls.length).toBe(clearCount + 1);
     expect(canvas.width).toBe(600);
     expect(canvas.height).toBe(400);
@@ -127,7 +127,7 @@ describe('ArtworkProgressCanvas', () => {
 
   it('disconnects its ResizeObserver on unmount', () => {
     const { unmount } = render(<ArtworkProgressCanvas progress={0.4} />);
-    const observer = MockResizeObserver.instances[0];
+    const observer = MockResizeObserver.instances[0]!;
 
     expect(observer.observe).toHaveBeenCalledOnce();
     unmount();
