@@ -137,3 +137,10 @@
 **Decision:** A play is recorded only after the shared browser playback service measures continuous listening equal to at least 75% of a finite, verified media duration. Pause/resume remains one session; seeks, buffering and paused time are not credited. Each replay must qualify independently. Store the qualification timestamp, measured listened duration, total duration and a track metadata snapshot in the existing IndexedDB history store.
 
 **Reason:** Playback starts and seek positions alone do not prove that a track was meaningfully heard. The threshold makes local play counts reliable without adding another playback engine, a new dependency or remote data collection. Existing history rows remain untouched; a one-time local migration rebuilds track counters from qualifying rows, and only qualifying rows contribute to new play counts. An explicit Previous action that restarts the current track begins a fresh listening session.
+
+
+## D-030 — Listening Insights reads the qualifying history store
+
+**Decision:** Build Listening Insights as a dedicated route linked from the existing hamburger navigation panel, not the bottom navigation. Calculate overview statistics and chart buckets directly from every qualifying Phase 5.1 record in the existing IndexedDB `history` store. Use local calendar boundaries for preset and custom date ranges; the end date of a custom range is inclusive.
+
+**Reason:** Analytics must describe the same real listening sessions used by play counts without creating a second tracker, remote collection path or database. Keeping aggregation read-only preserves the playback engine and makes date/metric switching a presentation concern. Rankings and Top Artists/Tracks/Albums remain deferred to Phase 5.3.
