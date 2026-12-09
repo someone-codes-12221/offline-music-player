@@ -57,6 +57,19 @@ The Phase 4 visualizer and animated-lyrics experiment has been reverted. Its rou
 - [ ] Sorting, filtering and large-library virtualisation.
 - [ ] Further artwork and metadata query optimisation.
 
+## Phase 5.1 — Listening history engine
+
+- [x] Measure real, continuous media-time progress through the shared playback service.
+- [x] Count one play only after at least 75% of a finite, verified track duration is listened to.
+- [x] Exclude skips, forward seeks, paused time and buffering gaps; preserve one session across pause/resume.
+- [x] Give each replay an independent qualification session and prevent duplicate records.
+- [x] Store metadata snapshots, qualification time, listened duration and total duration in the existing local IndexedDB history store.
+- [x] Retain history indefinitely and keep listening data on-device.
+- [x] Add threshold, seeking, replay, pause/resume and reload tests; leave player UI and navigation unchanged.
+- [x] Update product, architecture and decision documentation.
+
+The dashboard, rankings, listening-insights presentation and smart collections remain deferred to Phase 7.
+ 
 ## Phase 6 — Customisation Studio
 
 - [ ] Theme, colour, typography, spacing and layout customisation.
