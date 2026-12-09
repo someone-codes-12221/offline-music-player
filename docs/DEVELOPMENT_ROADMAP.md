@@ -68,8 +68,21 @@ The Phase 4 visualizer and animated-lyrics experiment has been reverted. Its rou
 - [x] Add threshold, seeking, replay, pause/resume and reload tests; leave player UI and navigation unchanged.
 - [x] Update product, architecture and decision documentation.
 
-The dashboard, rankings, listening-insights presentation and smart collections remain deferred to Phase 7.
+The dashboard presentation is delivered in Phase 5.2. Rankings, Top Artists/Tracks/Albums and smart collections remain separate future work and are not part of Phase 5.1 or 5.2.
  
+## Phase 5.2 — Listening Insights dashboard
+
+- [x] Add a dedicated Listening Insights route linked from the existing hamburger navigation panel only.
+- [x] Read all qualifying Phase 5.1 records from the existing IndexedDB history store; do not add tracking or analytics storage.
+- [x] Calculate listening time, qualifying sessions, unique artists and unique albums from stored records.
+- [x] Add Listening Time / Tracks Played chart metrics without resetting the selected date range.
+- [x] Add All Time, Today, This Week, This Month, This Year and inclusive Custom Range filters using local calendar boundaries.
+- [x] Handle empty history, empty periods, invalid custom ranges and narrow mobile layouts.
+- [x] Test aggregation, chart buckets, date boundaries, custom ranges, default selection, navigation and empty states.
+- [x] Update product, architecture and decision documentation.
+
+Top Artists, Top Tracks, Top Albums and rankings are reserved for Phase 5.3. No Recently Played section, streaks, badges or shareable recaps are included.
+
 ## Phase 6 — Customisation Studio
 
 - [ ] Theme, colour, typography, spacing and layout customisation.
