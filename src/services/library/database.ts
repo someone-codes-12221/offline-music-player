@@ -481,6 +481,7 @@ export async function recordQualifiedListeningHistory(entry: PlaybackHistoryEntr
   if (!isQualifyingHistoryEntry(entry)) return;
 
   const database = await openLibraryDatabase();
+  await ensureQualifyingPlaybackStats(database);
   const transaction = database.transaction(['tracks', 'history'], 'readwrite');
   const trackStore = transaction.objectStore('tracks');
   const historyStore = transaction.objectStore('history');
@@ -499,14 +500,10 @@ export async function recordQualifiedListeningHistory(entry: PlaybackHistoryEntr
 
   const track = await trackStore.get(entry.trackId);
   if (track) {
-    const trackHistory = await historyStore.index('by-track').getAll(entry.trackId);
-    const qualifying = trackHistory.filter(isQualifyingHistoryEntry);
-    track.playCount = qualifying.length;
-    const latest = qualifying.reduce<string | undefined>((value, item) => {
-      const candidate = item.qualifiedAt;
-      return candidate && (!value || candidate > value) ? candidate : value;
-    }, undefined);
-    track.lastPlayedAt = latest;
+    track.playCount = (track.playCount ?? 0) + 1;
+    if (!track.lastPlayedAt || entry.qualifiedAt! > track.lastPlayedAt) {
+      track.lastPlayedAt = entry.qualifiedAt;
+    }
     await trackStore.put(track);
   }
 
@@ -533,21 +530,12 @@ export async function getListeningHistory(limit = 100): Promise<PlaybackHistoryE
 
 export async function getTrackPlaybackStats(): Promise<Map<string, { playCount: number; lastPlayedAt?: string }>> {
   const database = await openLibraryDatabase();
-  const [tracks, history] = await Promise.all([
-    database.getAll('tracks'),
-    database.getAll('history'),
-  ]);
-  const stats = new Map<string, { playCount: number; lastPlayedAt?: string }>(
-    tracks.map((track) => [track.id, { playCount: 0 }]),
+  await ensureQualifyingPlaybackStats(database);
+  const tracks = await database.getAll('tracks');
+  return new Map(
+    tracks.map((track) => [track.id, {
+      playCount: track.playCount ?? 0,
+      lastPlayedAt: track.lastPlayedAt,
+    }]),
   );
-  for (const entry of history) {
-    if (!isQualifyingHistoryEntry(entry)) continue;
-    const stat = stats.get(entry.trackId) ?? { playCount: 0 };
-    stat.playCount += 1;
-    if (entry.qualifiedAt && entry.qualifiedAt > (stat.lastPlayedAt ?? '')) {
-      stat.lastPlayedAt = entry.qualifiedAt;
-    }
-    stats.set(entry.trackId, stat);
-  }
-  return stats;
 }
