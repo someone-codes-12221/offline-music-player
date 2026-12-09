@@ -421,21 +421,20 @@ function isQualifyingHistoryEntry(entry: PlaybackHistoryEntry): boolean {
 }
 
 async function migrateQualifyingPlaybackStats(database: IDBPDatabase<LibraryDatabase>): Promise<void> {
+  // Check the persisted marker before opening a transaction over the full history.
+  // Later app launches should not scan the indefinitely growing event store.
+  const storedPreferences = await database.get('preferences', 'library');
+  const preferences = storedPreferences ?? { ...DEFAULT_PREFERENCES };
+  if ((preferences.listeningHistoryVersion ?? 0) >= 1) return;
+
   const transaction = database.transaction(['tracks', 'history', 'preferences'], 'readwrite');
   const trackStore = transaction.objectStore('tracks');
   const historyStore = transaction.objectStore('history');
   const preferencesStore = transaction.objectStore('preferences');
-
-  const [tracks, history, storedPreferences] = await Promise.all([
+  const [tracks, history] = await Promise.all([
     trackStore.getAll(),
     historyStore.getAll(),
-    preferencesStore.get('library'),
   ]);
-  const preferences = storedPreferences ?? { ...DEFAULT_PREFERENCES };
-  if ((preferences.listeningHistoryVersion ?? 0) >= 1) {
-    await transaction.done;
-    return;
-  }
 
   const stats = new Map<string, { playCount: number; lastPlayedAt?: string }>();
   for (const entry of history) {
