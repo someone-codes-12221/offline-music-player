@@ -714,34 +714,6 @@
   align-self: center;
   isolation: isolate;
 }
-.np-playing-progress {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.np-playing-progress path {
-  fill: none;
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-}
-
-.np-playing-progress__track {
-  stroke: var(--color-border-strong);
-  opacity: .55;
-}
-
-.np-playing-progress__value {
-  stroke-linecap: round;
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--player-artwork-accent) 55%, transparent));
-  transition: none;
-}
 .np-playing-artwork {
   width: 100%;
   height: 100%;
@@ -764,7 +736,30 @@
   background: linear-gradient(180deg, transparent 48%, rgb(4 6 6 / 9%) 72%, rgb(4 6 6 / 54%) 100%);
   pointer-events: none;
 }
-primary overlay css.np-playing-track {
+.np-playing-progress {
+  position: absolute;
+  z-index: 2;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  overflow: visible;
+  pointer-events: none;
+}
+.np-playing-progress path {
+  fill: none;
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+.np-playing-progress__track {
+  stroke: rgb(241 240 235 / 36%);
+}
+.np-playing-progress__value {
+  stroke: var(--color-accent-strong);
+  stroke-linecap: round;
+  transition: none;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-accent-strong) 55%, transparent));
+}
+.np-playing-track {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -1054,7 +1049,8 @@ primary overlay css.np-playing-track {
   .np-album-hero { width: min(58vw, 220px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .np-view-switch button { transition: none; }
+  .np-view-switch button,
+  .np-playing-progress__value { transition: none; }
 }
 
 /* Now Playing layout and artwork-derived timeline polish. */
@@ -1089,6 +1085,27 @@ primary overlay css.np-playing-track {
   object-position: center;
 }
 
+.np-playing-progress {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.np-playing-progress path {
+  stroke-width: 2.5;
+}
+
+.np-playing-progress__track {
+  stroke: var(--color-border-strong);
+  stroke-linecap: round;
+}
+
+.np-playing-progress__value {
+  stroke: var(--player-artwork-accent);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--player-artwork-accent) 55%, transparent));
+  transition: stroke 420ms ease, filter 420ms ease;
+}
 
 
 .np-playing-timeline input[type="range"] {
@@ -1177,7 +1194,7 @@ primary overlay css.np-playing-track {
   }
 }
 
-/* Keep the artwork clip-path definition available independently of playback progress. */
+/* Clip the artwork pixels and their shade to the same U-shaped silhouette as the progress path. */
 .np-playing-artwork {
   clip-path: var(--player-artwork-clip-path, inset(0 round 17px 17px 64px 64px));
 }
