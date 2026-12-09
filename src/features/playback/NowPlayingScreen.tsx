@@ -61,7 +61,6 @@ export function NowPlayingScreen() {
     ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite)
     : false;
   const activeArtworkId = currentTrack?.artworkId;
-  const hasCurrentTrack = Boolean(currentTrack);
   const palette = activeArtworkId
     ? artworkPalettes[activeArtworkId] ?? DEFAULT_ARTWORK_ACCENT
     : DEFAULT_ARTWORK_ACCENT;
