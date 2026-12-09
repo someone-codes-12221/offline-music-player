@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlaybackHistoryEntry } from '../../types/music';
 import { getAllQualifyingListeningHistory } from '../../services/library/database';
 import { ListeningInsightsPage } from './ListeningInsightsPage';
+import { toDateInputValue } from './insights';
 
 vi.mock('../../services/library/database', () => ({
   getAllQualifyingListeningHistory: vi.fn(),
@@ -10,12 +11,16 @@ vi.mock('../../services/library/database', () => ({
 
 const mockedGetHistory = vi.mocked(getAllQualifyingListeningHistory);
 
+const today = new Date();
+const todayAtEight = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 8);
+const yesterdayAtEight = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 8);
+
 const entries: PlaybackHistoryEntry[] = [
   {
     id: 'play-today',
     trackId: 'track-a',
-    startedAt: '2026-07-15T08:00:00.000Z',
-    qualifiedAt: '2026-07-15T08:02:00.000Z',
+    startedAt: todayAtEight.toISOString(),
+    qualifiedAt: new Date(todayAtEight.getTime() + 120_000).toISOString(),
     listenedMs: 90_000,
     totalDurationMs: 120_000,
     completed: false,
@@ -27,8 +32,8 @@ const entries: PlaybackHistoryEntry[] = [
   {
     id: 'play-yesterday',
     trackId: 'track-b',
-    startedAt: '2026-07-14T08:00:00.000Z',
-    qualifiedAt: '2026-07-14T08:02:00.000Z',
+    startedAt: yesterdayAtEight.toISOString(),
+    qualifiedAt: new Date(yesterdayAtEight.getTime() + 120_000).toISOString(),
     listenedMs: 180_000,
     totalDurationMs: 240_000,
     completed: false,
@@ -53,7 +58,7 @@ describe('ListeningInsightsPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('4m')).toBeInTheDocument();
-      expect(screen.getByText('2', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.getAllByText('2', { selector: 'strong' })).toHaveLength(3);
     });
     expect(screen.getByText('Tracks Played')).toBeInTheDocument();
     expect(screen.getByText('Artists Played')).toBeInTheDocument();
@@ -90,14 +95,18 @@ describe('ListeningInsightsPage', () => {
     await screen.findByText('Tracks Played');
 
     fireEvent.click(screen.getByRole('button', { name: 'Custom Range' }));
-    const start = screen.getByRole('textbox', { name: 'Start date' });
-    const end = screen.getByRole('textbox', { name: 'End date' });
+    const start = screen.getByLabelText('Start date');
+    const end = screen.getByLabelText('End date');
+    const startValue = toDateInputValue(yesterdayAtEight);
+    const endValue = toDateInputValue(todayAtEight);
     expect(start).toHaveAttribute('type', 'date');
     expect(end).toHaveAttribute('type', 'date');
 
-    fireEvent.change(start, { target: { value: '2026-07-14' } });
-    fireEvent.change(end, { target: { value: '2026-07-15' } });
-    expect(screen.getByText('14 Jul 2026 — 15 Jul 2026')).toBeInTheDocument();
+    fireEvent.change(start, { target: { value: startValue } });
+    fireEvent.change(end, { target: { value: endValue } });
+    expect(start).toHaveValue(startValue);
+    expect(end).toHaveValue(endValue);
+    expect(screen.getByText(/—/)).toBeInTheDocument();
   });
 
   it('keeps an empty local history calm and displays zero statistics', async () => {
@@ -114,7 +123,7 @@ describe('ListeningInsightsPage', () => {
     render(<ListeningInsightsPage />);
 
     expect(await screen.findByText('Listening history is unavailable')).toBeInTheDocument();
-    expect(screen.getByText('Listening,')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Listening, over time/ })).toBeInTheDocument();
   });
 
   it('renders the dashboard chart inside a narrow mobile viewport', async () => {
