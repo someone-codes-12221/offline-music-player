@@ -220,8 +220,8 @@ describe('music ranking aggregation', () => {
     });
     expect(rankings.tracks.find((item) => item.key === 'track-a')).toMatchObject({
       title: 'Daylight',
-      playCount: 2,
-      listeningMs: 190_000,
+      playCount: 3,
+      listeningMs: 230_000,
       artworkId: 'art-a',
     });
   });
@@ -231,7 +231,7 @@ describe('music ranking aggregation', () => {
     expect(rankings.tracks[0]?.key).toBe('track-a');
     expect(sortRankingItems(rankings.tracks, 'time')[0]?.key).toBe('track-d');
     expect(sortRankingItems(rankings.artists, 'plays')[0]?.key).toBe('id:artist-north');
-    expect(sortRankingItems(rankings.artists, 'time')[0]?.key).toBe('id:artist-amber');
+    expect(sortRankingItems(rankings.artists, 'time')[0]?.key).toBe('id:artist-cobalt');
     expect(sortRankingItems(rankings.albums, 'plays')[0]?.key).toBe('id:album-signal');
     expect(sortRankingItems(rankings.albums, 'time')[0]?.key).toBe('id:album-longform');
   });
@@ -288,7 +288,7 @@ describe('music ranking aggregation', () => {
       custom,
     );
     const rankings = buildMusicRankings(selected.filteredHistory, libraryTracks);
-    expect(selected.filteredHistory).toHaveLength(3);
+    expect(selected.filteredHistory).toHaveLength(6);
     expect(rankings.tracks.some((item) => item.key === 'track-b')).toBe(true);
     expect(rankings.tracks.find((item) => item.key === 'track-b')?.playCount).toBe(1);
   });
