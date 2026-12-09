@@ -162,6 +162,20 @@ export class WebPlaybackService implements PlaybackService {
 
   getState = (): PlaybackState => ({ ...this.state, queueTrackIds: [...this.state.queueTrackIds] });
 
+  getPlaybackProgress = (): number => {
+    if (!this.isActiveMediaReady()) return 0;
+
+    const { currentTime, duration } = this.audio;
+    if (
+      !Number.isFinite(currentTime) ||
+      currentTime < 0 ||
+      !Number.isFinite(duration) ||
+      duration <= 0
+    ) return 0;
+
+    return Math.min(1, Math.max(0, currentTime / duration));
+  };
+
   getCurrentTrack(): LibraryTrack | null {
     return this.state.currentTrackId ? this.tracks.get(this.state.currentTrackId) ?? null : null;
   }
