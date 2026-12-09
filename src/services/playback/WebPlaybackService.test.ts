@@ -478,6 +478,23 @@ describe('WebPlaybackService', () => {
     expect(history[0]?.listenedMs).toBe(90_000);
   });
 
+  it('does not count a track when the active audio duration is unknown or infinite', async () => {
+    vi.useFakeTimers();
+    await saveTrack(firstTrack);
+    const audio = createAudio(false);
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([firstTrack], firstTrack.id);
+
+    audio.setMetadata(Number.POSITIVE_INFINITY);
+    audio.dispatchEvent(new Event('playing'));
+    advancePlayback(audio, 120);
+    await service.pause();
+
+    expect(await getListeningHistory()).toHaveLength(0);
+    expect((await getTrackPlaybackStats()).get(firstTrack.id)?.playCount).toBe(0);
+  });
+
   it('records a replay as a new play only after the new session qualifies', async () => {
     vi.useFakeTimers();
     await saveTrack(firstTrack);
