@@ -378,7 +378,15 @@ export class WebPlaybackService implements PlaybackService {
   async skipToPrevious(): Promise<void> {
     if (!this.state.currentTrackId) return;
     if (this.audio.currentTime > 3) {
+      // The previous-track action at the start of a song is an intentional
+      // replay, not a continuation of the earlier listening session.
+      const pendingHistoryFlush = this.persistHistory(false, true);
       await this.seek(0);
+      if (this.state.status === 'playing' && !this.audio.paused) {
+        this.beginListeningSession();
+        this.historySample = { positionMs: this.audio.currentTime * 1000, atMs: monotonicNow() };
+      }
+      await pendingHistoryFlush;
       return;
     }
     const index = this.state.queueTrackIds.indexOf(this.state.currentTrackId);
@@ -993,30 +1001,36 @@ export class WebPlaybackService implements PlaybackService {
     }
   }
 
+  private beginListeningSession(): void {
+    const trackId = this.state.currentTrackId;
+    const track = trackId ? this.tracks.get(trackId) : undefined;
+    if (!trackId || !track || this.listeningSession?.trackId === trackId) return;
+
+    const totalDurationMs = getVerifiedDurationMs(this.audio.duration);
+    this.listeningSession = totalDurationMs
+      ? {
+          id: createListeningSessionId(),
+          trackId,
+          startedAt: new Date().toISOString(),
+          totalDurationMs,
+          listenedMs: 0,
+          title: track.title,
+          artist: track.artist || undefined,
+          album: track.album || undefined,
+          artistIds: [...(track.artistIds ?? [])],
+          artworkId: track.artworkId,
+          genre: track.genre,
+          year: track.year,
+          persisted: false,
+        }
+      : undefined;
+  }
+
   private onPlaying = (): void => {
     if (this.audio.paused || !this.isActiveMediaReady()) return;
     this.update({ status: 'playing', isBuffering: false, error: null });
-    const trackId = this.state.currentTrackId;
-    const track = trackId ? this.tracks.get(trackId) : undefined;
-    if (trackId && track && this.listeningSession?.trackId !== trackId) {
-      const totalDurationMs = getVerifiedDurationMs(this.audio.duration);
-      this.listeningSession = totalDurationMs
-        ? {
-            id: createListeningSessionId(),
-            trackId,
-            startedAt: new Date().toISOString(),
-            totalDurationMs,
-            listenedMs: 0,
-            title: track.title,
-            artist: track.artist || undefined,
-            album: track.album || undefined,
-            artistIds: [...(track.artistIds ?? [])],
-            artworkId: track.artworkId,
-            genre: track.genre,
-            year: track.year,
-            persisted: false,
-          }
-        : undefined;
+    if (this.state.currentTrackId && this.listeningSession?.trackId !== this.state.currentTrackId) {
+      this.beginListeningSession();
     }
     const positionMs = this.audio.currentTime * 1000;
     this.historySample = Number.isFinite(positionMs) && positionMs >= 0
@@ -1061,6 +1075,9 @@ export class WebPlaybackService implements PlaybackService {
       !this.audio.seeking &&
       Number.isFinite(this.audio.currentTime)
     ) {
+      if (this.state.currentTrackId && this.listeningSession?.trackId !== this.state.currentTrackId) {
+        this.beginListeningSession();
+      }
       this.historySample = { positionMs: this.audio.currentTime * 1000, atMs: monotonicNow() };
     }
   };
