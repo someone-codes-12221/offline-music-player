@@ -9,6 +9,7 @@ import {
   getTrackResumePosition,
   openLibraryDatabase,
   resetDatabaseConnectionForTests,
+  savePlaybackState,
   saveTrackAndSource,
   saveTrackResumePosition,
 } from '../library/database';
@@ -310,6 +311,78 @@ describe('WebPlaybackService', () => {
     expect(service.getState().currentTrackId).toBe(fourthTrack.id);
     expect(service.getState().positionMs).toBe(0);
     expect(service.getState().durationMs).toBe(0);
+  });
+
+  it('uses the active audio duration rather than library metadata across tracks of different lengths', async () => {
+    // Deliberately make the library/tag durations disagree with the actual media durations.
+    const longTrack = { ...firstTrack, durationMs: 120_000 };
+    const shortTrack = { ...secondTrack, durationMs: 600_000 };
+    await saveTrack(longTrack);
+    await saveTrack(shortTrack);
+
+    const audio = createAudio(false);
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+    await service.playContext([longTrack, shortTrack], longTrack.id);
+
+    const assertProgressAtEachQuarter = (actualDurationSeconds: number) => {
+      for (const percent of [25, 50, 75, 100]) {
+        const positionSeconds = actualDurationSeconds * percent / 100;
+        audio.setPosition(positionSeconds);
+        const timeline = service!.getState();
+        expect(timeline.durationMs).toBe(actualDurationSeconds * 1000);
+        expect(timeline.positionMs).toBe(positionSeconds * 1000);
+        expect(timeline.positionMs / timeline.durationMs * 100).toBeCloseTo(percent, 5);
+      }
+    };
+
+    audio.setMetadata(300); // Actual long-track duration: 5 minutes, not the 2-minute tag.
+    expect(service.getState().durationMs).toBe(300_000);
+    assertProgressAtEachQuarter(300);
+
+    const switching = service.skipToNext();
+    expect(service.getState().durationMs).toBe(0);
+    expect(service.getState().positionMs).toBe(0);
+    await switching;
+
+    audio.setMetadata(75); // Actual short-track duration: 75 seconds, not the 10-minute tag.
+    expect(service.getState().durationMs).toBe(75_000);
+    assertProgressAtEachQuarter(75);
+
+    // A durationchange on the same active source must recalculate against the new media duration.
+    audio.setMetadata(150);
+    expect(service.getState().durationMs).toBe(150_000);
+    expect(service.getState().positionMs).toBe(75_000);
+    expect(service.getState().positionMs / service.getState().durationMs * 100).toBeCloseTo(50, 5);
+  });
+
+  it('does not seed a restored playback timeline from the track metadata duration', async () => {
+    const trackWithTagDuration = { ...firstTrack, durationMs: 900_000 };
+    await saveTrack(trackWithTagDuration);
+    await savePlaybackState({
+      currentTrackId: trackWithTagDuration.id,
+      queueTrackIds: [trackWithTagDuration.id],
+      sourceOrderTrackIds: [trackWithTagDuration.id],
+      shuffleMode: 'off',
+      repeatMode: 'off',
+      playbackRate: 1,
+      volume: 0.8,
+      muted: false,
+    });
+
+    const audio = createAudio(false);
+    service = new WebPlaybackService(audio);
+    await service.initialize();
+
+    expect(service.getState().durationMs).toBe(0);
+    await service.play();
+    expect(service.getState().durationMs).toBe(0);
+
+    audio.setMetadata(180);
+    expect(service.getState().durationMs).toBe(180_000);
+    audio.setPosition(45);
+    expect(service.getState().positionMs).toBe(45_000);
+    expect(service.getState().positionMs / service.getState().durationMs * 100).toBeCloseTo(25, 5);
   });
 
   it('ignores timeline events before the active metadata loads and reports decode failure cleanly', async () => {
