@@ -535,9 +535,7 @@ export async function getListeningHistory(limit = 100): Promise<PlaybackHistoryE
 export async function getAllQualifyingListeningHistory(): Promise<PlaybackHistoryEntry[]> {
   const database = await openLibraryDatabase();
   const entries = await database.getAll('history');
-  return entries
-    .filter(isQualifyingHistoryEntry)
-    .sort((a, b) => (a.qualifiedAt ?? a.startedAt).localeCompare(b.qualifiedAt ?? b.startedAt));
+  return entries.filter(isQualifyingHistoryEntry);
 }
 
 export async function getTrackPlaybackStats(): Promise<Map<string, { playCount: number; lastPlayedAt?: string }>> {
