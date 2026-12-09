@@ -635,13 +635,13 @@ export class WebPlaybackService implements PlaybackService {
     }
   }
 
-  private sampleListeningProgress(): void {
+  private sampleListeningProgress(allowEnded = false): void {
     const session = this.listeningSession;
     if (
       !session ||
       session.trackId !== this.state.currentTrackId ||
       this.state.status !== 'playing' ||
-      this.audio.paused ||
+      (this.audio.paused && !allowEnded) ||
       this.audio.seeking
     ) {
       this.historySample = undefined;
@@ -1067,7 +1067,7 @@ export class WebPlaybackService implements PlaybackService {
 
   private onEnded = (): void => {
     if (!this.audio.ended || !this.isActiveMediaReady()) return;
-    this.sampleListeningProgress();
+    this.sampleListeningProgress(true);
     const endedTrackId = this.state.currentTrackId;
     const generation = this.loadGeneration;
     if (this.sleepStopAfterTrack) {
