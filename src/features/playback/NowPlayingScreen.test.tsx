@@ -152,8 +152,8 @@ describe('NowPlayingScreen', () => {
 
     expect(progress).toHaveAttribute('aria-valuenow', String(percent));
     expect(valuePath).toHaveAttribute('pathLength', '100');
-    expect(valuePath).toHaveAttribute('stroke-dasharray', '100');
-    expect(Number(valuePath?.getAttribute('stroke-dashoffset'))).toBeCloseTo(100 - percent);
+    expect(valuePath).toHaveAttribute('stroke-dasharray', percent + ' ' + (100 - percent));
+    expect(valuePath).not.toHaveAttribute('stroke-dashoffset');
     expect(valuePath).toHaveAttribute('stroke', 'var(--player-artwork-accent)');
     expect(valuePath?.getAttribute('d')).toBe(trackPath?.getAttribute('d'));
     expect(screen.getByRole('slider', { name: 'Track position' })).toHaveValue(String(positionMs));
