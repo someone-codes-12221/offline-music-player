@@ -2,7 +2,7 @@ import { deleteDB, openDB } from 'idb';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { LibraryFolder, LibraryTrack } from '../../types/library';
 import {
-  excludeTrack, getPreferences, loadLibrarySnapshot, openLibraryDatabase,
+  excludeTrack, getListeningHistory, getPreferences, getTrackPlaybackStats, loadLibrarySnapshot, openLibraryDatabase,
   resetDatabaseConnectionForTests, saveFolder, savePreferences, saveTrack,
   setAlbumFavourite, setArtistFavourite, setTrackFavourite, toggleFolderExcluded,
 } from './database';
@@ -132,6 +132,44 @@ describe('local IndexedDB library', () => {
     expect(await legacyReader.get('experienceSettings', 'main')).toEqual(legacySettings);
     expect(await legacyReader.get('experiencePresets', 'legacy-preset')).toEqual(legacyPreset);
     expect(await legacyReader.get('lyrics', 'legacy-track')).toEqual(legacyLyrics);
+  });
+
+  it('rebuilds old playback-start counters from qualifying history without deleting legacy events', async () => {
+    const oldTimestamp = '2026-01-01T00:00:00.000Z';
+    const qualifiedTimestamp = '2026-02-01T00:00:00.000Z';
+    await saveTrack({ ...track, playCount: 7, lastPlayedAt: oldTimestamp });
+    const database = await openLibraryDatabase();
+
+    await database.put('history', {
+      id: 'legacy-start-event',
+      trackId: track.id,
+      startedAt: oldTimestamp,
+      listenedMs: 2_000,
+      completed: false,
+    });
+    await database.put('history', {
+      id: 'qualified-listening-event',
+      trackId: track.id,
+      startedAt: '2026-01-31T23:50:00.000Z',
+      qualifiedAt: qualifiedTimestamp,
+      listenedMs: 45_000,
+      totalDurationMs: 60_000,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      completed: false,
+    });
+
+    const snapshot = await loadLibrarySnapshot();
+    expect(snapshot.tracks[0]?.playCount).toBe(1);
+    expect(snapshot.tracks[0]?.lastPlayedAt).toBe(qualifiedTimestamp);
+    expect((await getTrackPlaybackStats()).get(track.id)).toEqual({
+      playCount: 1,
+      lastPlayedAt: qualifiedTimestamp,
+    });
+    expect(await getListeningHistory()).toHaveLength(1);
+    expect(await database.get('history', 'legacy-start-event')).toBeDefined();
+    expect((await getPreferences()).listeningHistoryVersion).toBe(1);
   });
 
   it('normalizes duplicate preference IDs before persistence', async () => {
