@@ -206,7 +206,7 @@ function roundedSquarePath(width: number, height: number, radiusX: number, radiu
 function expandedDestinationPath(pathData: string, width: number, height: number): string | null {
   const values = pathData.match(/[-+]?(?:\d*\.?\d+)/g)?.map(Number);
   if (!values || values.length !== 16) return null;
-  const [x0, y0, x1, y1, c1x, c1y, c2x, c2y, end1x, end1y, c3x, c3y, c4x, c4y, end2x, end2y] = values;
+  const [x0, y0, x1, y1, c1x, c1y, c2x, c2y, end1x, end1y, c3x, c3y, c4x, c4y, end2x, end2y] = values as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
   const x = (value: number) => formatNumber(value * width);
   const y = (value: number) => formatNumber(value * height);
   return [
