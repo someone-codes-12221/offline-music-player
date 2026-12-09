@@ -192,13 +192,13 @@ function roundedSquarePath(width: number, height: number, radiusX: number, radiu
   const k = 0.5522847498;
   const n = formatNumber;
   return [
-    'M 0 0',
-    'H ' + n(width),
-    'C ' + n(width) + ' 0 ' + n(width) + ' 0 ' + n(width) + ' 0',
+    'M ' + n(rx) + ' 0',
+    'H ' + n(width - rx),
+    'C ' + n(width - rx * (1 - k)) + ' 0 ' + n(width) + ' ' + n(ry * (1 - k)) + ' ' + n(width) + ' ' + n(ry),
     'V ' + n(height - ry),
     'C ' + n(width) + ' ' + n(height - ry * (1 - k)) + ' ' + n(width - rx * (1 - k)) + ' ' + n(height) + ' ' + n(width / 2) + ' ' + n(height),
     'C ' + n(width / 2) + ' ' + n(height) + ' ' + n(rx * (1 - k)) + ' ' + n(height) + ' 0 ' + n(height - ry),
-    'C 0 ' + n(height - ry) + ' 0 ' + n(height - ry) + ' 0 ' + n(height - ry),
+    'C 0 ' + n(ry) + ' 0 0 ' + n(rx) + ' 0',
     'Z',
   ].join(' ');
 }
@@ -353,7 +353,11 @@ function startMorph(
   const endClip = 'path("' + endPath + '")';
   const supportsPathMorph = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
     CSS.supports('clip-path', startClip) && CSS.supports('clip-path', endClip);
-  if (supportsPathMorph) overlay.style.clipPath = startClip;
+  if (!supportsPathMorph) {
+    if (direction === 'close') onClose?.();
+    return;
+  }
+  overlay.style.clipPath = startClip;
   document.body.appendChild(overlay);
 
   const restoreVisibility = [hideElement(from.element), hideElement(to.element)];
@@ -390,10 +394,7 @@ function startMorph(
           { transform: flip.from, clipPath: startClip, border: from.visual.border, borderRadius: from.visual.borderRadius, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
           { transform: flip.to, clipPath: endClip, border: to.visual.border, borderRadius: to.visual.borderRadius, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
         ]
-      : [
-          { transform: flip.from, borderRadius: from.visual.borderRadius, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
-          { transform: flip.to, borderRadius: to.visual.borderRadius, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
-        ];
+      : [];
     const artworkAnimation = overlay.animate(artworkFrames, {
       duration: MORPH_DURATION,
       easing: MORPH_EASING,
