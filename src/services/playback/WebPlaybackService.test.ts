@@ -505,10 +505,11 @@ describe('WebPlaybackService', () => {
   it('keeps qualified listening history after the playback service is reloaded', async () => {
     vi.useFakeTimers();
     await saveTrack(firstTrack);
-    service = new WebPlaybackService(createAudio());
+    const audio = createAudio();
+    service = new WebPlaybackService(audio);
     await service.initialize();
     await service.playContext([firstTrack], firstTrack.id);
-    advancePlayback((service as unknown as { audio: TestAudio }).audio, 90);
+    advancePlayback(audio, 90);
     await service.pause();
 
     expect(await getListeningHistory()).toHaveLength(1);
