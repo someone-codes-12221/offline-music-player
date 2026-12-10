@@ -23,7 +23,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 24
 
       # Node 22 runners may ship npm 10. npm 11.6+ fixes the Arborist peer-set crash
       # encountered with modern optional peer dependency graphs.
