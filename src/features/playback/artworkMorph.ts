@@ -440,11 +440,11 @@ function startMorph(
     zIndex: '10001',
     pointerEvents: 'none',
     willChange: 'left, top, width, height',
-    border: from.visual.border,
-    // The SVG clip path owns the silhouette; a second border-radius clip would
-    // compound with the U-shape and distort it as FLIP scales the overlay.
+    // Keep rectangular CSS decoration off the moving frame. The artwork image
+    // itself is clipped inside the SVG to the interpolated silhouette.
+    border: '0',
     borderRadius: '0px',
-    boxShadow: from.visual.boxShadow,
+    boxShadow: 'none',
     backgroundColor: from.visual.backgroundColor,
   });
 
