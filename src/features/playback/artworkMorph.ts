@@ -7,7 +7,6 @@ interface ArtworkRect {
 
 interface ArtworkVisual {
   border: string;
-  borderRadius: string;
   borderTopLeftRadius: string;
   boxShadow: string;
   backgroundColor: string;
@@ -114,7 +113,6 @@ function captureTarget(element: HTMLElement, surface: HTMLElement): ArtworkTarge
     rect,
     visual: {
       border: style.border,
-      borderRadius: style.borderRadius,
       borderTopLeftRadius: style.borderTopLeftRadius || style.borderRadius,
       boxShadow: style.boxShadow,
       backgroundColor: style.backgroundColor,
@@ -213,6 +211,22 @@ export function roundedSquarePath(width: number, height: number, radiusX: number
   ].join(' ');
 }
 
+/**
+ * Builds a rounded-square clip path in objectBoundingBox coordinates.
+ * Keeping every point between 0 and 1 means the same shape scales with the
+ * travelling element instead of being tied to its original FLIP dimensions.
+ */
+export function normalizedRoundedSquarePath(
+  width: number,
+  height: number,
+  radiusX: number,
+  radiusY: number,
+): string {
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 1;
+  const safeHeight = Number.isFinite(height) && height > 0 ? height : 1;
+  return roundedSquarePath(1, 1, radiusX / safeWidth, radiusY / safeHeight);
+}
+
 export function expandedDestinationPath(pathData: string, width: number, height: number): string | null {
   const values = pathData.match(/[-+]?(?:\d*\.?\d+)/g)?.map(Number);
   if (!values || values.length !== 16) return null;
@@ -231,6 +245,29 @@ export function expandedDestinationPath(pathData: string, width: number, height:
   ].join(' ');
 }
 
+
+
+/**
+ * Expands the destination objectBoundingBox path to the same command topology
+ * as roundedSquarePath without rounding away its original normalized values.
+ */
+export function expandedNormalizedClipPath(pathData: string): string | null {
+  const values = pathData.match(PATH_NUMBER_PATTERN)?.map(Number);
+  if (!values || values.length !== 16) return null;
+  const [x0, y0, x1, y1, c1x, c1y, c2x, c2y, end1x, end1y, c3x, c3y, c4x, c4y, end2x, end2y] =
+    values as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
+  const n = (value: number) => String(Number(value.toFixed(5)));
+  return [
+    'M ' + n(x0) + ' ' + n(y0),
+    'H ' + n(x1),
+    'C ' + n(x1) + ' ' + n(y0) + ' ' + n(x1) + ' ' + n(y0) + ' ' + n(x1) + ' ' + n(y0),
+    'V ' + n(y1),
+    'C ' + n(c1x) + ' ' + n(c1y) + ' ' + n(c2x) + ' ' + n(c2y) + ' ' + n(end1x) + ' ' + n(end1y),
+    'C ' + n(c3x) + ' ' + n(c3y) + ' ' + n(c4x) + ' ' + n(c4y) + ' ' + n(end2x) + ' ' + n(end2y),
+    'C ' + n(x0) + ' ' + n(y0) + ' ' + n(x0) + ' ' + n(y0) + ' ' + n(x0) + ' ' + n(y0),
+    'Z',
+  ].join(' ');
+}
 
 function pathCommandSignature(pathData: string): string {
   return pathData.replace(PATH_NUMBER_PATTERN, '').replace(/[\s,]+/g, '').toUpperCase();
@@ -323,13 +360,16 @@ function animateClipPath(
   current.clipPathFrame = window.requestAnimationFrame(update);
 }
 
-function clipPathFor(target: ArtworkTarget, width: number, height: number, scaleX: number, scaleY: number): string {
+function clipPathFor(target: ArtworkTarget): string {
+  // Convert the real objectBoundingBox mask to the same cubic-command topology
+  // as the rounded-square source. The inserted curves are degenerate, so the
+  // endpoint silhouette stays identical while every coordinate remains normalized.
   if (target.visual.clipPathData) {
-    const path = expandedDestinationPath(target.visual.clipPathData, width, height);
-    if (path) return path;
+    return expandedNormalizedClipPath(target.visual.clipPathData) ?? target.visual.clipPathData;
   }
+
   const radius = parseRadius(target.visual.borderTopLeftRadius, target.rect.width, target.rect.height);
-  return roundedSquarePath(width, height, radius.x / scaleX, radius.y / scaleY);
+  return normalizedRoundedSquarePath(target.rect.width, target.rect.height, radius.x, radius.y);
 }
 
 function measureImageFrame(naturalWidth: number, naturalHeight: number, rect: ArtworkRect, fit: string): ImageFrame {
@@ -400,8 +440,8 @@ function startMorph(
   const flip = calculateFlipTransform(from.rect, to.rect);
   const localWidth = from.rect.width;
   const localHeight = from.rect.height;
-  const startPath = clipPathFor(from, localWidth, localHeight, 1, 1);
-  const endPath = clipPathFor(to, localWidth, localHeight, flip.scaleX, flip.scaleY);
+  const startPath = clipPathFor(from);
+  const endPath = clipPathFor(to);
   const startImage = measureImageFrame(from.naturalWidth, from.naturalHeight, from.rect, from.visual.objectFit);
   const targetImage = measureImageFrame(from.naturalWidth, from.naturalHeight, to.rect, to.visual.objectFit);
   const endImage = {
@@ -428,7 +468,9 @@ function startMorph(
     transform: flip.from,
     willChange: 'transform',
     border: from.visual.border,
-    borderRadius: from.visual.borderRadius,
+    // The SVG clip path owns the silhouette; a second border-radius clip would
+    // compound with the U-shape and distort it as FLIP scales the overlay.
+    borderRadius: '0px',
     boxShadow: from.visual.boxShadow,
     backgroundColor: from.visual.backgroundColor,
   });
@@ -478,7 +520,9 @@ function startMorph(
     pointerEvents: 'none',
   });
   clipPath.setAttribute('id', clipPathId);
-  clipPath.setAttribute('clipPathUnits', 'userSpaceOnUse');
+  // The source and destination paths are normalized, so the mask follows the
+  // overlay's changing bounds without needing to be rescaled with the FLIP transform.
+  clipPath.setAttribute('clipPathUnits', 'objectBoundingBox');
   clipPathElement.setAttribute('d', startPath);
   clipPath.appendChild(clipPathElement);
   definitions.appendChild(clipPath);
@@ -524,8 +568,8 @@ function startMorph(
 
     const artworkAnimation = overlay.animate(
       [
-        { transform: flip.from, border: from.visual.border, borderRadius: from.visual.borderRadius, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
-        { transform: flip.to, border: to.visual.border, borderRadius: to.visual.borderRadius, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
+        { transform: flip.from, border: from.visual.border, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
+        { transform: flip.to, border: to.visual.border, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
       ],
       {
         duration: MORPH_DURATION,
