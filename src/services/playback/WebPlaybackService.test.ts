@@ -925,4 +925,25 @@ describe('WebPlaybackService', () => {
     expect(deckB.play).toHaveBeenCalledTimes(1);
     expect(service.getState().status).toBe('playing');
   });
+
+  it('pre-cues the next track onto the standby deck for gapless playback', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    const deckA = createAudio();
+    const deckB = createAudio();
+    service = new WebPlaybackService(deckA, deckB);
+    await service.initialize();
+
+    await service.updateOptions({ gaplessEnabled: true, crossfadeEnabled: false });
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+
+    // Advance into the 6s gapless preload window before track end
+    advancePlayback(deckA, 115);
+    await waitFor(() => expect(deckB.load).toHaveBeenCalled());
+
+    deckA.dispatchEnded();
+    await waitFor(() => expect(service?.getState().currentTrackId).toBe(secondTrack.id));
+    expect(deckB.play).toHaveBeenCalledTimes(1);
+    expect(service.getState().status).toBe('playing');
+  });
 });

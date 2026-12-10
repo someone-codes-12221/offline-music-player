@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  base: '/offline-music-player/',
+  base: process.env.CAPACITOR_BUILD ? './' : '/offline-music-player/',
   plugins: [
     react(),
     VitePWA({

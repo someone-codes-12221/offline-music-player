@@ -1,11 +1,11 @@
 import {
   useEffect, useMemo, useRef, useState,
-  type ChangeEvent, type KeyboardEvent, type MouseEvent, type TouchEvent,
+  type ChangeEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type TouchEvent,
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, Check, Disc3, FileAudio, Folder, FolderPlus,
-  Heart, ListMusic, ListPlus, Mic2, Music2, Play, Plus, Shuffle, X,
+  Heart, ListMusic, ListPlus, Mic2, Music2, Play, Plus, RefreshCw, Shuffle, X,
 } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Artwork } from '../../components/common/Artwork';
@@ -20,12 +20,13 @@ import {
 } from '../../services/library/database';
 import { loadAllTrackRecords } from '../../services/library/queries';
 import {
-  createFolderRecord, importAudioFiles, scanAllAvailableFolders, scanDirectoryHandle,
-  scanReselectedFolder, type ScanProgress,
+  createFolderRecord, importAudioFiles, scanAllAvailableFolders, scanAutoGrantedFolders,
+  scanDirectoryHandle, scanReselectedFolder, type ScanProgress,
 } from '../../services/library/scanner';
 import { SUPPORTED_AUDIO_ACCEPT } from '../../services/library/audioFormats';
 import { usePlayback } from '../playback/PlaybackContext';
 import { pickAudioFiles, pickMusicDirectory, requestReadPermission } from '../../platform/web/BrowserFileAccess';
+import { isNativeAndroid, scanAndroidMediaLibrary } from '../../platform/android/CapacitorLocalAudio';
 import {
   CollectionDetailSheet, PlaylistDetailSheet, TrackActionSheet,
 } from './LibraryCollectionSheets';
@@ -51,6 +52,36 @@ function storageNotice(): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The requested operation could not be completed.';
+}
+
+async function readDroppedEntry(entry: FileSystemEntry, prefix = ''): Promise<Array<{ file: File; relativePath: string }>> {
+  const path = prefix ? prefix + '/' + entry.name : entry.name;
+  if (entry.isFile) {
+    const file = await new Promise<File>((resolve, reject) => {
+      (entry as FileSystemFileEntry).file(resolve, reject);
+    });
+    return [{ file, relativePath: path }];
+  }
+  if (entry.isDirectory) {
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    const collected: Array<{ file: File; relativePath: string }> = [];
+    let batch: FileSystemEntry[] = [];
+    do {
+      batch = await new Promise<FileSystemEntry[]>((resolve, reject) => {
+        reader.readEntries(resolve, reject);
+      });
+      for (const child of batch) {
+        collected.push(...await readDroppedEntry(child, path));
+      }
+    } while (batch.length > 0);
+    return collected;
+  }
+  return [];
+}
+
+function formatStorageBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB';
+  return Math.max(1, Math.round(bytes / (1024 ** 2))) + ' MB';
 }
 
 interface SongRowItemProps {
@@ -286,10 +317,13 @@ export function LibraryPage() {
   const [actionTrack, setActionTrack] = useState<LibraryTrack | null>(null);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [isDropActive, setIsDropActive] = useState(false);
+  const [storageLabel, setStorageLabel] = useState('');
 
   const directoryInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const touchStart = useRef<number | null>(null);
+  const autoScannedRef = useRef(false);
 
   const refreshView = async () => {
     const next = await loadLibrarySnapshot();
@@ -305,23 +339,97 @@ export function LibraryPage() {
     }).finally(() => {
       if (active) setLoading(false);
     });
+
+    if (!autoScannedRef.current) {
+      autoScannedRef.current = true;
+      if (isNativeAndroid()) {
+        void scanAndroidMediaLibrary((progress) => setScanStats(progress)).then(async (res) => {
+          if (!active) return;
+          if (res.imported > 0 || res.updated > 0) {
+            await refreshView();
+            if (active && res.imported > 0) {
+              setNotice(`Found ${res.imported} new ${res.imported === 1 ? 'song' : 'songs'} on device.`);
+            }
+          }
+        }).catch(() => undefined);
+      } else {
+        void scanAutoGrantedFolders().then(async (res) => {
+          if (!active || (res.imported === 0 && res.updated === 0)) return;
+          await refreshView();
+          if (active && res.imported > 0) {
+            setNotice(`Auto-scanned folders: added ${res.imported} new ${res.imported === 1 ? 'song' : 'songs'}.`);
+          }
+        }).catch(() => undefined);
+      }
+    }
+
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    if (!isSourceManagerOpen || !navigator.storage?.estimate) return undefined;
+    let active = true;
+    void navigator.storage.estimate().then((estimate) => {
+      if (!active || estimate.usage === undefined || !estimate.quota) return;
+      setStorageLabel(`${formatStorageBytes(estimate.usage)} used of ${formatStorageBytes(estimate.quota)} browser storage`);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [isSourceManagerOpen, snapshot?.tracks.length]);
+
   const runOperation = async (operation: (onProgress: ScanProgress) => Promise<ScanStats>, completedLabel: string) => {
     setScanning(true);
-    setNotice('Preparing your local music…');
+    setNotice('Scanning your local music…');
     setScanStats(initialStats());
     try {
       const result = await operation((progress) => setScanStats(progress));
       setScanStats(result);
       await refreshView();
-      setNotice(completedLabel);
+      const summaryParts: string[] = [];
+      if (result.imported > 0) summaryParts.push(`${result.imported} added`);
+      if (result.updated > 0) summaryParts.push(`${result.updated} updated`);
+      setNotice(summaryParts.length ? `${completedLabel} (${summaryParts.join(' · ')})` : completedLabel);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    if (!isDropActive) setIsDropActive(true);
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setIsDropActive(false);
+  };
+
+  const handleDrop = async (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDropActive(false);
+    if (scanning) return;
+
+    const items = Array.from(event.dataTransfer.items ?? []);
+    const entries: Array<{ file: File; relativePath: string }> = [];
+
+    for (const item of items) {
+      const webkitEntry = (item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }).webkitGetAsEntry?.();
+      if (webkitEntry) {
+        entries.push(...await readDroppedEntry(webkitEntry));
+      }
+    }
+
+    if (!entries.length && event.dataTransfer.files?.length) {
+      for (const file of Array.from(event.dataTransfer.files)) {
+        entries.push({ file, relativePath: file.name });
+      }
+    }
+
+    if (!entries.length) return;
+    await requestPersistentStorage();
+    await runOperation((progress) => importAudioFiles(entries, progress), 'Import complete.');
   };
 
   const addFolder = async () => {
@@ -416,15 +524,22 @@ export function LibraryPage() {
 
   const refreshLibrary = async () => {
     setScanning(true);
-    setNotice('Refreshing configured music folders…');
+    setNotice(isNativeAndroid() ? 'Scanning device music…' : 'Refreshing configured music folders…');
     setScanStats(initialStats());
     try {
-      const result = await scanAllAvailableFolders((progress) => setScanStats(progress));
-      setScanStats(result.stats);
-      await refreshView();
-      setNotice(result.needsReselection.length
-        ? 'Reselect these folders to refresh them: ' + result.needsReselection.map((folder) => folder.name).join(', ')
-        : 'Library refresh complete.');
+      if (isNativeAndroid()) {
+        const result = await scanAndroidMediaLibrary((progress) => setScanStats(progress));
+        setScanStats(result);
+        await refreshView();
+        setNotice(`Device scan complete (${result.imported} added · ${result.updated} updated).`);
+      } else {
+        const result = await scanAllAvailableFolders((progress) => setScanStats(progress));
+        setScanStats(result.stats);
+        await refreshView();
+        setNotice(result.needsReselection.length
+          ? 'Reselect these folders to refresh them: ' + result.needsReselection.map((folder) => folder.name).join(', ')
+          : 'Library refresh complete.');
+      }
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -722,7 +837,10 @@ export function LibraryPage() {
 
   return (
     <div
-      className="page page-enter library-page"
+      className={'page page-enter library-page' + (isDropActive ? ' is-drop-active' : '')}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={(event) => void handleDrop(event)}
       onTouchStart={(event) => {
         const target = event.target as HTMLElement | null;
         if (target?.closest('[data-swipe-song-row="true"]')) {
@@ -760,10 +878,14 @@ export function LibraryPage() {
               }}
             ><X size={18} /></button>
           </div>
-          <p className="library-source-panel__note">Removing a source only stops future scans. It never deletes your original audio files or imported library entries.</p>
-          <div className="library-source-actions">
+          <p className="library-source-panel__note">
+            Removing a source only stops future scans. It never deletes your original audio files or imported library entries.
+            {storageLabel ? ' · ' + storageLabel : ''}
+          </p>
+          <div className="library-source-actions library-source-actions--triple">
             <button type="button" onClick={() => void addFolder()}><FolderPlus size={16} /> Add folder</button>
-            <button type="button" onClick={() => void importFiles()}><FileAudio size={16} /> Import audio files</button>
+            <button type="button" onClick={() => void importFiles()}><FileAudio size={16} /> Import files</button>
+            <button type="button" disabled={scanning} onClick={() => void refreshLibrary()}><RefreshCw size={15} className={scanning ? 'is-spinning' : ''} /> Refresh</button>
           </div>
           {snapshot?.folders.length ? snapshot.folders.map((folder) => (
             <div className="library-folder-row" key={folder.id}>
@@ -811,6 +933,9 @@ export function LibraryPage() {
           <h1 aria-label="Bring your collection in.">Bring your<br /><em>collection</em> in.</h1>
           <p>Choose a music folder or import audio files. Your music stays in this browser on this device—nothing is uploaded.</p>
           <div className="library-setup__actions">
+            {isNativeAndroid() ? (
+              <button type="button" onClick={() => void refreshLibrary()}><RefreshCw size={17} /> SCAN DEVICE MUSIC</button>
+            ) : null}
             <button type="button" onClick={() => void addFolder()}><FolderPlus size={17} /> SELECT MUSIC FOLDER</button>
             <button type="button" onClick={() => void importFiles()}><FileAudio size={17} /> IMPORT AUDIO FILES</button>
           </div>
@@ -823,13 +948,22 @@ export function LibraryPage() {
             <span className="eyebrow">{activeSection.toUpperCase()}</span>
             <div className="library-panel__meta-actions">
               {activeSection === 'songs' && visibleTracks.length > 0 ? (
-                <button
-                  type="button"
-                  className="library-shuffle-pill"
-                  onClick={() => shuffleTracks(visibleTracks)}
-                >
-                  <Shuffle size={13} /> Shuffle play
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="library-shuffle-pill library-shuffle-pill--subtle"
+                    onClick={() => setSourceManagerOpen((open) => !open)}
+                  >
+                    <Plus size={13} /> Import
+                  </button>
+                  <button
+                    type="button"
+                    className="library-shuffle-pill"
+                    onClick={() => shuffleTracks(visibleTracks)}
+                  >
+                    <Shuffle size={13} /> Shuffle play
+                  </button>
+                </>
               ) : null}
               {activeSection === 'favourites' && favouriteTracks.length > 0 ? (
                 <button

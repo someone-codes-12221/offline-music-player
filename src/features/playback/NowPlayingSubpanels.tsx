@@ -48,8 +48,19 @@ export function AudioTuningControls({ options, onUpdateOptions }: AudioTuningPro
     <div className="playback-tuning">
       <div className="playback-tuning__block">
         <div className="playback-tool-row">
+          <label htmlFor="gapless-toggle" className="playback-toggle-label">
+            <Waves size={14} /> Gapless playback
+          </label>
+          <input
+            id="gapless-toggle"
+            type="checkbox"
+            checked={Boolean(options.gaplessEnabled)}
+            onChange={(event) => void onUpdateOptions({ gaplessEnabled: event.target.checked })}
+          />
+        </div>
+        <div className="playback-tool-row">
           <label htmlFor="crossfade-toggle" className="playback-toggle-label">
-            <Waves size={14} /> Crossfade tracks
+            <Waves size={14} /> Smart crossfade
           </label>
           <input
             id="crossfade-toggle"

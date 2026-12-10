@@ -1,4 +1,6 @@
-import type { LibraryFolder, LibraryTrack, ScanEntry, ScanStats, StoredAudioSource } from '../../types/library';
+import type {
+  LibraryFolder, LibraryPreferences, LibraryTrack, ScanEntry, ScanStats, StoredAudioSource,
+} from '../../types/library';
 import {
   getFolders,
   getPreferences,
@@ -21,6 +23,8 @@ export type ScanProgress = (stats: ScanStats) => void;
 export interface DirectoryHandleWithEntries extends FileSystemDirectoryHandle {
   entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
 }
+
+const SCAN_CONCURRENCY = 4;
 
 function emptyStats(): ScanStats {
   return { discovered: 0, processed: 0, imported: 0, updated: 0, skipped: 0, failed: 0, currentFile: '', errors: [] };
@@ -87,7 +91,16 @@ function fileSource(
   };
 }
 
-function delayUi(): Promise<void> {
+function folderAlbumFallback(relativePath: string | undefined): string | undefined {
+  if (!relativePath) return undefined;
+  const segments = relativePath.split('/').filter(Boolean);
+  if (segments.length < 2) return undefined;
+  const parent = segments[segments.length - 2]?.trim();
+  if (!parent || /^(music|downloads?|audio|songs|tracks)$/i.test(parent)) return undefined;
+  return parent.replace(/[_]+/g, ' ');
+}
+
+function yieldToUi(): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, 0));
 }
 
@@ -95,18 +108,44 @@ async function storeEntry(
   entry: ScanEntry,
   folderId: string | undefined,
   persistBlob: boolean,
+  preferences: LibraryPreferences,
+  batchFingerprints: Set<string>,
 ): Promise<'imported' | 'updated' | 'skipped'> {
   if (!isSupportedAudioFile(entry.file)) return 'skipped';
 
-  const fingerprint = await createFileFingerprint(entry.file);
-  const sourceKey = entry.sourceKey ?? (folderId ? folderId + '/' + entry.relativePath : entry.handle ? 'picked-file:' + (entry.trackId ?? fingerprint) : undefined);
-  const preferences = await getPreferences();
-  if (sourceKey && preferences.excludedFileKeys.includes(sourceKey)) return 'skipped';
+  const modifiedAt = entry.file.lastModified ? new Date(entry.file.lastModified).toISOString() : undefined;
+  const provisionalSourceKey = entry.sourceKey ?? (folderId ? folderId + '/' + entry.relativePath : undefined);
+  if (provisionalSourceKey && preferences.excludedFileKeys.includes(provisionalSourceKey)) return 'skipped';
 
-  const previousAtSource = sourceKey ? await getTrackBySource(sourceKey) : undefined;
+  const previousAtSource = provisionalSourceKey ? await getTrackBySource(provisionalSourceKey) : undefined;
   const previousById = entry.trackId ? await getTrackRecord(entry.trackId) : undefined;
   const existingSource = previousAtSource ?? previousById;
+  if (existingSource && preferences.excludedTrackIds.includes(existingSource.id)) return 'skipped';
+
+  // Fast-path unchanged file: skip heavy ID3 parsing and SHA-256 hashing when size + mtime match.
+  if (
+    existingSource &&
+    existingSource.fileSize === entry.file.size &&
+    (!modifiedAt || existingSource.modifiedAt === modifiedAt) &&
+    existingSource.title &&
+    (existingSource.artworkId || !entry.sidecarArtwork)
+  ) {
+    batchFingerprints.add(existingSource.fingerprint);
+    await saveTrackAndSource(
+      existingSource,
+      fileSource(existingSource.id, entry, folderId, persistBlob, provisionalSourceKey ?? existingSource.sourceKey),
+    );
+    return 'updated';
+  }
+
+  const fingerprint = await createFileFingerprint(entry.file);
+  if (batchFingerprints.has(fingerprint)) return 'skipped';
+  batchFingerprints.add(fingerprint);
+
+  const sourceKey = provisionalSourceKey ?? (entry.handle ? 'picked-file:' + (entry.trackId ?? fingerprint) : undefined);
+  if (sourceKey && preferences.excludedFileKeys.includes(sourceKey)) return 'skipped';
   if (preferences.excludedTrackIds.includes(existingSource?.id ?? fingerprint)) return 'skipped';
+
   const sameContent = await getTrackByFingerprint(fingerprint);
   if (sameContent && sameContent.id !== existingSource?.id) return 'skipped';
 
@@ -119,6 +158,10 @@ async function storeEntry(
   if (artworkBlob && artworkId) {
     await saveArtwork({ id: artworkId, blob: artworkBlob, mimeType: artworkBlob.type || 'image/jpeg', size: artworkBlob.size });
   }
+
+  const albumName = metadata.album !== 'Unknown Album'
+    ? metadata.album
+    : (folderAlbumFallback(entry.relativePath) ?? metadata.album);
 
   const id = existing?.id ?? entry.trackId ?? fingerprint;
   const track: LibraryTrack = {
@@ -137,7 +180,7 @@ async function storeEntry(
     folderId: folderId ?? existing?.folderId,
     fileName: entry.file.name,
     artist: metadata.artist,
-    album: metadata.album,
+    album: albumName,
     albumArtist: metadata.albumArtist,
     genre: metadata.genre,
     year: metadata.year,
@@ -147,7 +190,7 @@ async function storeEntry(
     sampleRate: metadata.sampleRate,
     artworkId,
     isFavourite: existing?.isFavourite ?? false,
-    modifiedAt: entry.file.lastModified ? new Date(entry.file.lastModified).toISOString() : undefined,
+    modifiedAt,
   };
   await saveTrackAndSource(track, fileSource(id, entry, folderId, persistBlob, sourceKey));
   return existing ? 'updated' : 'imported';
@@ -183,24 +226,41 @@ export async function scanEntries(
   const stats = emptyStats();
   stats.discovered = entries.length;
   onProgress({ ...stats });
-  const enrichedEntries = withSidecarArtwork(entries);
+  if (!entries.length) return stats;
 
-  for (const entry of enrichedEntries) {
-    stats.currentFile = entry.relativePath || entry.file.name;
-    try {
-      const outcome = await storeEntry(entry, options.folderId, options.persistBlobs);
-      if (outcome === 'imported') stats.imported += 1;
-      else if (outcome === 'updated') stats.updated += 1;
-      else stats.skipped += 1;
-    } catch (error) {
-      stats.failed += 1;
-      const reason = error instanceof Error ? error.message : 'Unknown file error';
-      stats.errors.push(entry.file.name + ': ' + reason);
+  const [preferences, enrichedEntries] = await Promise.all([
+    getPreferences(),
+    Promise.resolve(withSidecarArtwork(entries)),
+  ]);
+  const batchFingerprints = new Set<string>();
+  let cursor = 0;
+
+  const worker = async () => {
+    while (cursor < enrichedEntries.length) {
+      const index = cursor;
+      cursor += 1;
+      const entry = enrichedEntries[index];
+      if (!entry) continue;
+
+      stats.currentFile = entry.relativePath || entry.file.name;
+      try {
+        const outcome = await storeEntry(entry, options.folderId, options.persistBlobs, preferences, batchFingerprints);
+        if (outcome === 'imported') stats.imported += 1;
+        else if (outcome === 'updated') stats.updated += 1;
+        else stats.skipped += 1;
+      } catch (error) {
+        stats.failed += 1;
+        const reason = error instanceof Error ? error.message : 'Unknown file error';
+        stats.errors.push(entry.file.name + ': ' + reason);
+      }
+      stats.processed += 1;
+      onProgress({ ...stats, errors: stats.errors.slice(-8) });
+      if (stats.processed % 8 === 0) await yieldToUi();
     }
-    stats.processed += 1;
-    onProgress({ ...stats, errors: stats.errors.slice(-8) });
-    await delayUi();
-  }
+  };
+
+  const workerCount = Math.min(SCAN_CONCURRENCY, enrichedEntries.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   await rebuildCollections();
   stats.currentFile = '';
@@ -219,6 +279,8 @@ export async function collectDirectoryEntries(
     if (handle.kind === 'directory') {
       entries.push(...await collectDirectoryEntries(handle as FileSystemDirectoryHandle, relativePath));
     } else if (handle.kind === 'file') {
+      // Avoid opening unrelated files (documents, caches, system files) during deep scans.
+      if (!getAudioFormat(name) && !isSidecarName(name)) continue;
       const fileHandle = handle as FileSystemFileHandle;
       entries.push({ file: await fileHandle.getFile(), relativePath, handle: fileHandle });
     }
@@ -255,6 +317,38 @@ export async function createFolderRecord(
   };
   await saveFolder(folder);
   return folder;
+}
+
+/**
+ * Silently checks saved handle folders that already have granted read permission
+ * (without prompting the user) so newly added files appear automatically.
+ */
+export async function scanAutoGrantedFolders(): Promise<{ scanned: number; imported: number; updated: number }> {
+  const folders = (await getFolders()).filter((folder) => !folder.excluded && folder.accessMode === 'handle' && folder.handle);
+  let scanned = 0;
+  let imported = 0;
+  let updated = 0;
+
+  for (const folder of folders) {
+    const handle = folder.handle as (FileSystemDirectoryHandle & {
+      queryPermission?: (options: { mode: 'read' }) => Promise<PermissionState>;
+    }) | undefined;
+    if (!handle || typeof handle.queryPermission !== 'function') continue;
+    try {
+      const permission = await handle.queryPermission({ mode: 'read' });
+      if (permission !== 'granted') continue;
+      const entries = await collectDirectoryEntries(handle);
+      const result = await scanEntries(entries, { folderId: folder.id, persistBlobs: false });
+      await updateFolderScan(folder.id, new Date().toISOString());
+      scanned += 1;
+      imported += result.imported;
+      updated += result.updated;
+    } catch {
+      // Silent background sync must never interrupt Library opening.
+    }
+  }
+
+  return { scanned, imported, updated };
 }
 
 export async function scanAllAvailableFolders(onProgress: ScanProgress = () => undefined): Promise<{ stats: ScanStats; needsReselection: LibraryFolder[] }> {
@@ -346,8 +440,4 @@ export async function importAudioFiles(
 export async function refreshFolderRecordsAfterScan(): Promise<void> {
   const folders = await getFolders();
   await Promise.all(folders.map((folder) => folder.excluded ? Promise.resolve() : saveFolder(folder)));
-}
-
-export function isSupportedEntry(entry: ScanEntry): boolean {
-  return isSupportedAudioFile(entry.file);
 }

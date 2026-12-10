@@ -24,7 +24,7 @@ import {
   deriveAuroraFromAccent, getArtworkAuroraColors, type ArtworkAuroraPalette,
 } from './artworkAurora';
 import {
-  clearCustomTrackLyrics, findActiveLyricIndex, findInstrumentalGap,
+  clearCustomTrackLyrics, findActiveLyricIndex,
   getCustomTrackLyricsRaw, loadTrackLyrics, saveCustomTrackLyrics, type ParsedLyrics,
 } from './lyrics';
 import { normalizePlaybackProgress } from './playbackProgress';
@@ -99,7 +99,6 @@ export function NowPlayingScreen() {
   const screenRef = useRef<HTMLElement | null>(null);
   const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
   const lyricsLinesRef = useRef<HTMLDivElement | null>(null);
-  const interludeRef = useRef<HTMLDivElement | null>(null);
   const lyricLineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const lrcInputRef = useRef<HTMLInputElement | null>(null);
   const userScrollTimerRef = useRef<number | null>(null);
@@ -287,10 +286,6 @@ export function NowPlayingScreen() {
     () => (lyrics?.synced ? findActiveLyricIndex(lyrics.lines, liveLyricPositionMs) : -1),
     [lyrics, liveLyricPositionMs],
   );
-  const instrumentalGap = useMemo(
-    () => (lyrics?.synced ? findInstrumentalGap(lyrics.lines, liveLyricPositionMs, timelineDurationMs) : null),
-    [lyrics, liveLyricPositionMs, timelineDurationMs],
-  );
 
   // Smooth 60fps clock & audio-reactive lyric breath while viewing playing synced lyrics.
   useEffect(() => {
@@ -327,12 +322,6 @@ export function NowPlayingScreen() {
         } else {
           linesEl.style.setProperty('--lyric-line-progress', '0%');
         }
-      }
-
-      const gapEl = interludeRef.current;
-      if (gapEl) {
-        const gap = findInstrumentalGap(lyrics.lines, interpolated, timelineDurationMs);
-        gapEl.style.setProperty('--gap-progress', (gap?.progress ?? 0).toFixed(3));
       }
 
       // Sync React timestamp every ~90ms for word highlighting & upcoming gaps.
@@ -1053,8 +1042,8 @@ export function NowPlayingScreen() {
                     className={'np-lyrics-lines' + (lyrics.synced ? ' is-synced' : '')}
                   >
                     {lyrics.lines.map((line, index) => {
-                      const isActive = index === activeLyricIndex && !instrumentalGap;
-                      const isPast = lyrics.synced && (activeLyricIndex > index || (activeLyricIndex === index && Boolean(instrumentalGap)));
+                      const isActive = index === activeLyricIndex;
+                      const isPast = lyrics.synced && activeLyricIndex > index;
                       const distance = activeLyricIndex >= 0 ? Math.abs(index - activeLyricIndex) : 0;
                       const distanceClass = activeLyricIndex < 0
                         ? ''
@@ -1064,9 +1053,7 @@ export function NowPlayingScreen() {
                             ? ' is-far'
                             : '';
 
-                      const showInterludeHere = instrumentalGap?.beforeLineIndex === index;
-
-                      const lineButton = lyrics.synced && typeof line.timeMs === 'number' ? (
+                      return lyrics.synced && typeof line.timeMs === 'number' ? (
                         <button
                           key={index + '-' + line.timeMs}
                           ref={(el) => { lyricLineRefs.current[index] = el; }}
@@ -1078,39 +1065,12 @@ export function NowPlayingScreen() {
                             void service.seek(line.timeMs!);
                           }}
                         >
-                          {line.words?.length ? (
-                            <span className="np-lyric-line__words">
-                              {line.words.map((word, wIndex) => {
-                                const lit = isActive && liveLyricPositionMs + 140 >= word.timeMs;
-                                return (
-                                  <span key={wIndex} className={lit ? 'is-word-lit' : ''}>
-                                    {word.text}{' '}
-                                  </span>
-                                );
-                              })}
-                            </span>
-                          ) : (
-                            <span className="np-lyric-line__text">{line.text}</span>
-                          )}
+                          {line.text}
                         </button>
                       ) : (
                         <p key={index} className="np-lyric-line np-lyric-line--plain">
                           {line.text}
                         </p>
-                      );
-
-                      if (!showInterludeHere) return lineButton;
-                      return (
-                        <div key={'wrap-' + index} className="np-lyric-segment">
-                          <div
-                            ref={interludeRef}
-                            className="np-lyric-interlude"
-                            aria-label="Instrumental interlude"
-                          >
-                            <span /><span /><span />
-                          </div>
-                          {lineButton}
-                        </div>
                       );
                     })}
                   </div>
@@ -1393,7 +1353,7 @@ export function NowPlayingScreen() {
                 Remember position for each track
               </label>
               <p className="playback-limits-note">
-                Dual-deck crossfade blends outgoing and incoming local tracks smoothly.
+                Gapless pre-cueing and smart crossfade blend consecutive local tracks smoothly.
               </p>
             </section>
           ) : null}

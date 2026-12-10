@@ -46,9 +46,10 @@ export interface LibraryFolder {
 
 export interface StoredAudioSource {
   id: string;
-  kind: 'blob' | 'handle';
+  kind: 'blob' | 'handle' | 'native';
   blob?: Blob;
   handle?: FileSystemFileHandle;
+  nativeUrl?: string;
   folderId?: string;
   relativePath?: string;
   fileName: string;

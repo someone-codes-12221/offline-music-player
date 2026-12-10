@@ -164,6 +164,8 @@ export class WebPlaybackService implements PlaybackService {
   private crossfadeGeneration = 0;
   private crossfadePreparingId?: string;
   private crossfadeRun?: CrossfadeRun;
+  private preloadGeneration = 0;
+  private preloadingTrackId?: string;
   private readonly resumePositions = new Map<string, number>();
   private listeningSession?: ActiveListeningSession;
   private historySample?: ListeningProgressSample;
@@ -906,7 +908,126 @@ export class WebPlaybackService implements PlaybackService {
     }
   }
 
+  private clearStandbyPreload(): void {
+    this.preloadGeneration += 1;
+    this.preloadingTrackId = undefined;
+    if (this.crossfadeRun) return;
+    const standby = this.standbyDeck;
+    if (standby.loadedTrackId || standby.objectUrl) {
+      standby.element.pause();
+      standby.element.removeAttribute('src');
+      standby.element.load();
+      this.releaseDeckObjectUrl(standby);
+      this.resetDeckMetadata(standby);
+      this.setDeckBlend(standby.index, 0);
+    }
+  }
+
+  private async preloadNextTrack(nextTrackId: string): Promise<void> {
+    const standby = this.standbyDeck;
+    if (
+      this.crossfadeRun ||
+      this.crossfadePreparingId ||
+      this.preloadingTrackId === nextTrackId ||
+      standby.loadedTrackId === nextTrackId
+    ) return;
+
+    this.clearStandbyPreload();
+    const generation = ++this.preloadGeneration;
+    this.preloadingTrackId = nextTrackId;
+
+    try {
+      const track = this.tracks.get(nextTrackId) ?? await getTrackRecord(nextTrackId);
+      if (!track || generation !== this.preloadGeneration) {
+        if (this.preloadingTrackId === nextTrackId) this.preloadingTrackId = undefined;
+        return;
+      }
+      this.tracks.set(nextTrackId, track);
+
+      const url = await this.resolveTrackSource(track, false);
+      if (generation !== this.preloadGeneration || this.crossfadeRun) {
+        URL.revokeObjectURL(url);
+        if (this.preloadingTrackId === nextTrackId) this.preloadingTrackId = undefined;
+        return;
+      }
+
+      this.releaseDeckObjectUrl(standby);
+      this.resetDeckMetadata(standby);
+      standby.objectUrl = url;
+      standby.activeSourceUrl = url;
+      standby.loadedTrackId = nextTrackId;
+      standby.loadedGeneration = generation;
+      standby.element.src = url;
+      standby.element.playbackRate = this.state.playbackRate;
+      standby.element.muted = this.state.muted;
+      this.setDeckBlend(standby.index, 0);
+      standby.element.load();
+      if (this.preloadingTrackId === nextTrackId) this.preloadingTrackId = undefined;
+    } catch {
+      if (this.preloadingTrackId === nextTrackId) this.preloadingTrackId = undefined;
+    }
+  }
+
+  private async activateGaplessStandby(nextTrackId: string): Promise<boolean> {
+    const incomingDeck = this.standbyDeck;
+    if (incomingDeck.loadedTrackId !== nextTrackId || !incomingDeck.activeSourceUrl) {
+      return false;
+    }
+
+    const outgoingDeck = this.activeDeck;
+    const loadGen = ++this.loadGeneration;
+    this.playbackRequestId += 1;
+    const reqId = this.playbackRequestId;
+
+    this.activeDeckIndex = incomingDeck.index;
+    incomingDeck.loadedGeneration = loadGen;
+    this.pendingResumeMs = 0;
+
+    this.setDeckBlend(incomingDeck.index, 1);
+    this.setDeckBlend(outgoingDeck.index, 0);
+    this.setMasterAudioLevel(this.state.muted ? 0 : this.state.volume);
+
+    const durationMs = incomingDeck.mediaMetadataReady && Number.isFinite(incomingDeck.element.duration) && incomingDeck.element.duration > 0
+      ? incomingDeck.element.duration * 1000
+      : 0;
+
+    this.update({
+      currentTrackId: nextTrackId,
+      status: 'playing',
+      isBuffering: !incomingDeck.mediaMetadataReady,
+      error: null,
+      positionMs: 0,
+      durationMs,
+    });
+    this.persist();
+
+    // Tear down outgoing deck cleanly without delaying incoming playback.
+    outgoingDeck.element.pause();
+    outgoingDeck.element.removeAttribute('src');
+    outgoingDeck.element.load();
+    this.releaseDeckObjectUrl(outgoingDeck);
+    this.resetDeckMetadata(outgoingDeck);
+
+    try {
+      await incomingDeck.element.play();
+      if (reqId === this.playbackRequestId && this.isCurrentTrackLoad(loadGen)) {
+        this.update({ status: incomingDeck.element.paused ? 'paused' : 'playing', isBuffering: false, error: null });
+      }
+      return true;
+    } catch (error) {
+      if (reqId === this.playbackRequestId && this.isCurrentTrackLoad(loadGen)) {
+        this.update({
+          status: error instanceof DOMException && error.name === 'NotAllowedError' ? 'paused' : 'error',
+          isBuffering: false,
+          error: audioErrorMessage(error),
+        });
+      }
+      return true;
+    }
+  }
+
   private cancelCrossfade(): void {
+    this.clearStandbyPreload();
     this.crossfadeGeneration += 1;
     this.crossfadePreparingId = undefined;
     const run = this.crossfadeRun;
@@ -932,7 +1053,7 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private releaseDeckObjectUrl(deck: AudioDeck): void {
-    if (deck.objectUrl) URL.revokeObjectURL(deck.objectUrl);
+    if (deck.objectUrl && deck.objectUrl.startsWith('blob:')) URL.revokeObjectURL(deck.objectUrl);
     deck.objectUrl = undefined;
   }
 
@@ -1052,20 +1173,24 @@ export class WebPlaybackService implements PlaybackService {
     const outgoingDeck = this.activeDeck;
     const incomingDeck = this.standbyDeck;
     const outgoingTrackId = this.state.currentTrackId;
+    const alreadyPreloaded = incomingDeck.loadedTrackId === nextTrackId && Boolean(incomingDeck.activeSourceUrl);
 
     try {
-      const track = this.tracks.get(nextTrackId) ?? await getTrackRecord(nextTrackId);
-      if (!track || generation !== this.crossfadeGeneration) {
-        if (this.crossfadePreparingId === nextTrackId) this.crossfadePreparingId = undefined;
-        return;
-      }
-      this.tracks.set(nextTrackId, track);
+      let url = incomingDeck.activeSourceUrl;
+      if (!alreadyPreloaded) {
+        const track = this.tracks.get(nextTrackId) ?? await getTrackRecord(nextTrackId);
+        if (!track || generation !== this.crossfadeGeneration) {
+          if (this.crossfadePreparingId === nextTrackId) this.crossfadePreparingId = undefined;
+          return;
+        }
+        this.tracks.set(nextTrackId, track);
 
-      const url = await this.resolveTrackSource(track, false);
-      if (generation !== this.crossfadeGeneration || this.state.status !== 'playing') {
-        URL.revokeObjectURL(url);
-        if (this.crossfadePreparingId === nextTrackId) this.crossfadePreparingId = undefined;
-        return;
+        url = await this.resolveTrackSource(track, false);
+        if (generation !== this.crossfadeGeneration || this.state.status !== 'playing') {
+          URL.revokeObjectURL(url);
+          if (this.crossfadePreparingId === nextTrackId) this.crossfadePreparingId = undefined;
+          return;
+        }
       }
 
       // Close out the outgoing track's listening session cleanly before switching active deck.
@@ -1075,21 +1200,22 @@ export class WebPlaybackService implements PlaybackService {
         this.persistHistory(true, true),
       ]).catch(() => undefined);
 
-      // Prepare incoming deck while outgoing continues playing.
-      this.releaseDeckObjectUrl(incomingDeck);
-      this.resetDeckMetadata(incomingDeck);
       const loadGen = ++this.loadGeneration;
       this.playbackRequestId += 1;
       const reqId = this.playbackRequestId;
 
-      incomingDeck.objectUrl = url;
-      incomingDeck.activeSourceUrl = url;
-      incomingDeck.loadedTrackId = nextTrackId;
+      if (!alreadyPreloaded) {
+        this.releaseDeckObjectUrl(incomingDeck);
+        this.resetDeckMetadata(incomingDeck);
+        incomingDeck.objectUrl = url;
+        incomingDeck.activeSourceUrl = url;
+        incomingDeck.loadedTrackId = nextTrackId;
+        incomingDeck.element.src = url!;
+        incomingDeck.element.playbackRate = this.state.playbackRate;
+        incomingDeck.element.muted = this.state.muted;
+        incomingDeck.element.load();
+      }
       incomingDeck.loadedGeneration = loadGen;
-      incomingDeck.element.src = url;
-      incomingDeck.element.playbackRate = this.state.playbackRate;
-      incomingDeck.element.muted = this.state.muted;
-      incomingDeck.element.load();
 
       // Switch logical active deck to incoming
       this.activeDeckIndex = incomingDeck.index;
@@ -1226,6 +1352,10 @@ export class WebPlaybackService implements PlaybackService {
   private async resolveTrackSource(track: LibraryTrack, userInitiated: boolean): Promise<string> {
     const source: StoredAudioSource | undefined = await getStoredAudioSource(track.id);
     if (!source) throw new Error('Audio source not found in this browser library.');
+    if (source.kind === 'native') {
+      if (!source.nativeUrl) throw new Error('Native audio path is unavailable.');
+      return source.nativeUrl;
+    }
     if (source.kind === 'blob') {
       if (!source.blob) throw new Error('The locally imported audio file is unavailable.');
       return URL.createObjectURL(source.blob);
@@ -1318,23 +1448,42 @@ export class WebPlaybackService implements PlaybackService {
       void this.persistResumePosition();
     }
 
-    if (
-      this.options.crossfadeEnabled &&
-      this.options.crossfadeDurationSeconds > 0 &&
-      !this.crossfadeRun &&
-      !this.crossfadePreparingId &&
-      !this.sleepStopAfterTrack &&
-      this.state.repeatMode !== 'one' &&
-      this.state.status === 'playing' &&
-      !deck.element.paused
-    ) {
-      const remainingSeconds = durationSec - currentTime;
-      const fadeSeconds = this.options.crossfadeDurationSeconds;
-      if (durationSec > fadeSeconds + 3 && remainingSeconds <= fadeSeconds && remainingSeconds > 0.25) {
-        const nextTrackId = this.getNextQueueTrackId();
-        if (nextTrackId && nextTrackId !== this.state.currentTrackId) {
+    const remainingSeconds = durationSec - currentTime;
+    const nextTrackId = !this.sleepStopAfterTrack && this.state.repeatMode !== 'one' && this.state.status === 'playing' && !deck.element.paused
+      ? this.getNextQueueTrackId()
+      : null;
+
+    if (nextTrackId && nextTrackId !== this.state.currentTrackId) {
+      const preloadLeadSeconds = this.options.crossfadeEnabled
+        ? this.options.crossfadeDurationSeconds + 6
+        : 6;
+      if ((this.options.gaplessEnabled || this.options.crossfadeEnabled) && remainingSeconds <= preloadLeadSeconds) {
+        void this.preloadNextTrack(nextTrackId);
+      }
+
+      if (
+        this.options.crossfadeEnabled &&
+        this.options.crossfadeDurationSeconds > 0 &&
+        !this.crossfadeRun &&
+        !this.crossfadePreparingId
+      ) {
+        const fadeSeconds = this.options.crossfadeDurationSeconds;
+        if (durationSec > fadeSeconds + 3 && remainingSeconds <= fadeSeconds && remainingSeconds > 0.25) {
           void this.beginCrossfade(nextTrackId, remainingSeconds);
         }
+      } else if (
+        this.options.gaplessEnabled &&
+        !this.options.crossfadeEnabled &&
+        remainingSeconds <= 0.08 &&
+        this.standbyDeck.loadedTrackId === nextTrackId &&
+        this.standbyDeck.mediaMetadataReady
+      ) {
+        this.sampleListeningProgress(true);
+        void Promise.all([
+          this.persistTrackResumePosition(this.state.currentTrackId, 0),
+          this.persistHistory(true, true),
+        ]).catch(() => undefined);
+        void this.activateGaplessStandby(nextTrackId);
       }
     }
   }
@@ -1362,6 +1511,10 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private onLoadedMetadata(deck: AudioDeck): void {
+    if (deck === this.standbyDeck && deck.loadedTrackId && deck.element.readyState >= 1) {
+      deck.mediaMetadataReady = true;
+      return;
+    }
     if (deck !== this.activeDeck || !this.isActiveMediaSource(this.loadGeneration, deck) || deck.element.readyState < 1) return;
     deck.mediaMetadataReady = true;
 
@@ -1501,6 +1654,12 @@ export class WebPlaybackService implements PlaybackService {
       void this.persistHistory(true, true);
       deck.element.currentTime = 0;
       void this.startPlayback(generation, false);
+      return;
+    }
+    const nextTrackId = this.getNextQueueTrackId();
+    if (this.options.gaplessEnabled && nextTrackId && this.standbyDeck.loadedTrackId === nextTrackId) {
+      void this.persistHistory(true, true);
+      void this.activateGaplessStandby(nextTrackId);
       return;
     }
     void this.persistHistory(true, true).then(() => {

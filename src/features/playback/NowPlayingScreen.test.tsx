@@ -539,7 +539,7 @@ describe('NowPlayingScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More playback options' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'More controls' }));
 
-    fireEvent.click(screen.getByRole('checkbox', { name: /Crossfade tracks/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Smart crossfade/i }));
     expect(service.updateOptions).toHaveBeenCalledWith({ crossfadeEnabled: true });
 
     fireEvent.click(screen.getByRole('button', { name: 'Bass Boost' }));

@@ -1,8 +1,41 @@
 import type { MetadataResult } from '../../types/library';
 import { getAudioFormat } from './audioFormats';
 
-function filenameTitle(fileName: string): string {
-  return fileName.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || fileName;
+function cleanNamePart(value: string): string {
+  return value.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function parseFilenameHint(fileName: string): {
+  title: string;
+  artist?: string;
+  trackNumber?: number;
+} {
+  const stem = cleanNamePart(fileName.replace(/\.[^.]+$/, ''));
+  if (!stem) return { title: fileName };
+
+  // Match optional leading track index like "01 - Title" or "02. Artist - Title".
+  let rest = stem;
+  let trackNumber: number | undefined;
+  const trackPrefixMatch = rest.match(/^(\d{1,2})\s*(?:\.|-)\s+(.+)$/);
+  if (trackPrefixMatch) {
+    const parsedNum = Number.parseInt(trackPrefixMatch[1] ?? '', 10);
+    if (Number.isFinite(parsedNum) && parsedNum > 0 && parsedNum <= 99) {
+      trackNumber = parsedNum;
+      rest = trackPrefixMatch[2]?.trim() || rest;
+    }
+  }
+
+  // Split "Artist - Title" only on spaced dash/em-dash so hyphenated titles like "Late_Night-Drive" stay intact.
+  const artistTitleMatch = rest.match(/^(.+?)\s+(?:-|–|—)\s+(.+)$/);
+  if (artistTitleMatch) {
+    const artist = artistTitleMatch[1]?.trim();
+    const title = artistTitleMatch[2]?.trim();
+    if (artist && title) {
+      return { title, artist, trackNumber };
+    }
+  }
+
+  return { title: rest || fileName, trackNumber };
 }
 
 export async function extractAudioMetadata(file: File): Promise<MetadataResult> {
@@ -22,12 +55,14 @@ export async function extractAudioMetadata(file: File): Promise<MetadataResult> 
     ? new Blob([pictureBuffer], { type: preferredPicture?.format || 'image/jpeg' })
     : undefined;
 
+  const hint = parseFilenameHint(file.name);
+
   return {
-    title: common.title?.trim() || filenameTitle(file.name),
-    artist: common.artist?.trim() || common.albumArtist?.trim() || 'Unknown Artist',
+    title: common.title?.trim() || hint.title,
+    artist: common.artist?.trim() || common.albumArtist?.trim() || hint.artist || 'Unknown Artist',
     album: common.album?.trim() || 'Unknown Album',
     albumArtist: common.albumArtist?.trim() || undefined,
-    trackNumber: common.trackNumber ?? undefined,
+    trackNumber: common.trackNumber ?? hint.trackNumber,
     discNumber: common.discNumber ?? undefined,
     genre: common.genres?.filter(Boolean).join(', ') || undefined,
     year: common.year ?? undefined,
@@ -39,9 +74,11 @@ export async function extractAudioMetadata(file: File): Promise<MetadataResult> 
 }
 
 export function metadataFallback(fileName: string): MetadataResult {
+  const hint = parseFilenameHint(fileName);
   return {
-    title: filenameTitle(fileName),
-    artist: 'Unknown Artist',
+    title: hint.title,
+    artist: hint.artist || 'Unknown Artist',
     album: 'Unknown Album',
+    ...(hint.trackNumber !== undefined ? { trackNumber: hint.trackNumber } : {}),
   };
 }

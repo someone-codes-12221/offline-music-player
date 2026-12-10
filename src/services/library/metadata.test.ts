@@ -69,11 +69,17 @@ describe('audio metadata extraction', () => {
     vi.doUnmock('music-metadata');
   });
 
-  it('uses a clean filename fallback', () => {
+  it('uses a clean filename fallback and parses track/artist patterns', () => {
     expect(metadataFallback('Late_Night-Drive.mp3')).toEqual({
       title: 'Late Night-Drive',
       artist: 'Unknown Artist',
       album: 'Unknown Album',
+    });
+    expect(metadataFallback('02. Ritviz - Aaj Na.mp3')).toEqual({
+      title: 'Aaj Na',
+      artist: 'Ritviz',
+      album: 'Unknown Album',
+      trackNumber: 2,
     });
   });
 

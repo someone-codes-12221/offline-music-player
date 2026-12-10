@@ -114,9 +114,10 @@ export function parseLrcText(raw: string, source: ParsedLyrics['source'] = 'embe
         const baseMs = toMilliseconds(match[1] ?? '0', match[2] ?? '0', match[3]);
         const timeMs = Math.max(0, baseMs - offsetMs);
         const parsedWords = parseWordTimedText(strippedLine, timeMs, offsetMs);
+        if (!parsedWords.text || /^[·.…\s]+$/.test(parsedWords.text)) continue;
         timedLines.push({
           timeMs,
-          text: parsedWords.text || '···',
+          text: parsedWords.text,
           words: parsedWords.words,
         });
       }

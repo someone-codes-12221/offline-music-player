@@ -317,6 +317,7 @@
 .library-source-panel__note,
 .library-source-panel__empty { margin: 9px 0 12px; color: var(--color-text-muted); font-size: 10px; line-height: 1.6; }
 .library-source-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 12px 0; }
+.library-source-actions--triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .library-source-actions button { min-height: 40px; font-size: 9px; letter-spacing: .04em; }
 .library-folder-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto 28px; align-items: center; gap: 6px; min-height: 48px; border-top: 1px solid var(--color-border); color: var(--color-accent); }
 .library-folder-row div { display: grid; min-width: 0; gap: 3px; }
@@ -457,6 +458,19 @@
 
 .library-shuffle-pill:active {
   transform: scale(0.95);
+}
+
+.library-shuffle-pill--subtle {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+}
+
+.library-page.is-drop-active {
+  outline: 2px dashed var(--color-accent);
+  outline-offset: -4px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-accent) 6%, transparent);
 }
 
 .library-collection--interactive {
