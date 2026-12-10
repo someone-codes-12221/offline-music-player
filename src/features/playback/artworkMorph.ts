@@ -21,23 +21,92 @@ interface ArtworkTarget {
 }
 
 interface ArtworkSource extends ArtworkTarget {
-  src: string;
+  src?: string;
+  fallbackIcon?: SVGSVGElement;
   naturalWidth: number;
   naturalHeight: number;
+}
+
+interface TextSnapshot {
+  element: HTMLElement;
+  text: string;
+  rect: ArtworkRect;
+  fontFamily: string;
+  fontSize: string;
+  fontWeight: string;
+  letterSpacing: string;
+  lineHeight: string;
+  color: string;
+  whiteSpace: string;
+  webkitLineClamp: string;
+  webkitBoxOrient: string;
+  display: string;
+}
+
+interface TextMorphPair {
+  from: TextSnapshot;
+  to: TextSnapshot;
+}
+
+interface ControlSnapshot {
+  element: HTMLElement;
+  rect: ArtworkRect;
+  backgroundColor: string;
+  color: string;
+  boxShadow: string;
+  borderRadius: string;
+  icon?: SVGSVGElement;
+  iconSize: number;
+}
+
+interface ControlMorphPair {
+  from: ControlSnapshot;
+  to: ControlSnapshot;
+}
+
+interface ProgressSnapshot {
+  element: HTMLElement;
+  rect: ArtworkRect;
+  progress: number;
+  fillColor: string;
+  trackColor: string;
+}
+
+interface ProgressMorphPair {
+  from: ProgressSnapshot;
+  to: ProgressSnapshot;
+}
+
+interface ContainerSnapshot {
+  element: HTMLElement;
+  rect: ArtworkRect;
+  backgroundColor: string;
+  border: string;
+  borderRadius: string;
+  boxShadow: string;
+}
+
+interface ContainerMorphPair {
+  from: ContainerSnapshot;
+  to: ContainerSnapshot;
 }
 
 interface PendingOpen {
   trackId: string;
   source: ArtworkSource;
+  title?: TextSnapshot;
+  artist?: TextSnapshot;
+  playButton?: ControlSnapshot;
+  progressBar?: ProgressSnapshot;
+  container?: ContainerSnapshot;
   version: number;
 }
 
 interface ActiveTransition {
   token: number;
   direction: 'open' | 'close';
-  overlay: HTMLDivElement;
-  clipDefinitions: SVGSVGElement;
-  clipPathElement: SVGPathElement;
+  overlays: HTMLElement[];
+  clipFrame: HTMLDivElement;
   clipPathFrame: number | null;
   animations: Animation[];
   restoreVisibility: Array<() => void>;
@@ -45,15 +114,21 @@ interface ActiveTransition {
   onClose?: () => void;
 }
 
-const MORPH_DURATION = 640;
-const MORPH_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
-const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const MORPH_DURATION = 760;
+const MORPH_EASING_X1 = 0.36;
+const MORPH_EASING_Y1 = 0.08;
+const MORPH_EASING_X2 = 0.2;
+const MORPH_EASING_Y2 = 1;
+const MORPH_EASING = `cubic-bezier(${MORPH_EASING_X1}, ${MORPH_EASING_Y1}, ${MORPH_EASING_X2}, ${MORPH_EASING_Y2})`;
 const PATH_NUMBER_PATTERN = /[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/gi;
+const PATH_TOKEN_PATTERN = /([a-zA-Z])|([-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?)/g;
 const SUPPORTING_UI_SELECTOR = [
   '.now-playing-header',
-  '.np-playing-track',
-  '.np-playing-timeline',
-  '.np-playing-controls',
+  '.np-playing-track__copy > span',
+  '.np-playing-track__album',
+  '.np-playing-track .playback-favourite',
+  '.np-playing-timeline > div',
+  '.np-playing-controls > *:not(.playback-main-control)',
   '.now-playing-utility-actions',
   '.np-album-view .np-album-hero__copy',
   '.np-album-view .np-tracklist-heading',
@@ -78,7 +153,7 @@ function formatNumber(value: number): string {
   return String(Number(value.toFixed(3)));
 }
 
-function readRect(element: HTMLElement): ArtworkRect | null {
+function readRect(element: Element): ArtworkRect | null {
   const rect = element.getBoundingClientRect();
   if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
     return null;
@@ -89,8 +164,7 @@ function readRect(element: HTMLElement): ArtworkRect | null {
 function readObjectFit(surface: HTMLElement): string {
   const image = surface.querySelector('img');
   if (image) return window.getComputedStyle(image).objectFit || 'cover';
-  return surface.classList.contains('np-playing-artwork') ||
-    surface.classList.contains('np-album-artwork') ? 'contain' : 'cover';
+  return 'cover';
 }
 
 function readClipPath(element: HTMLElement): string | undefined {
@@ -117,14 +191,134 @@ function captureTarget(element: HTMLElement, surface: HTMLElement): ArtworkTarge
 
 function captureSource(element: HTMLElement, surface: HTMLElement): ArtworkSource | null {
   const target = captureTarget(element, surface);
+  if (!target) return null;
+
   const image = surface.querySelector<HTMLImageElement>('img');
-  if (!target || !image || !image.src || image.naturalWidth <= 0 || image.naturalHeight <= 0) return null;
+  if (image && image.src && image.naturalWidth > 0 && image.naturalHeight > 0) {
+    return {
+      ...target,
+      src: image.currentSrc || image.src,
+      naturalWidth: image.naturalWidth,
+      naturalHeight: image.naturalHeight,
+      visual: { ...target.visual, objectFit: window.getComputedStyle(image).objectFit || target.visual.objectFit },
+    };
+  }
+
+  const icon = surface.querySelector<SVGSVGElement>('svg');
+  if (!icon) return null;
+  const fallbackIcon = icon.cloneNode(true) as SVGSVGElement;
   return {
     ...target,
-    src: image.currentSrc || image.src,
-    naturalWidth: image.naturalWidth,
-    naturalHeight: image.naturalHeight,
-    visual: { ...target.visual, objectFit: window.getComputedStyle(image).objectFit || target.visual.objectFit },
+    fallbackIcon,
+    naturalWidth: target.rect.width,
+    naturalHeight: target.rect.height,
+  };
+}
+
+function captureText(element: HTMLElement | null): TextSnapshot | undefined {
+  if (!element || !element.isConnected) return undefined;
+  const text = element.textContent?.trim();
+  const rect = readRect(element);
+  if (!text || !rect) return undefined;
+  const style = window.getComputedStyle(element);
+  return {
+    element,
+    text,
+    rect,
+    fontFamily: style.fontFamily,
+    fontSize: style.fontSize,
+    fontWeight: style.fontWeight,
+    letterSpacing: style.letterSpacing,
+    lineHeight: style.lineHeight,
+    color: style.color,
+    whiteSpace: style.whiteSpace,
+    webkitLineClamp: style.getPropertyValue('-webkit-line-clamp'),
+    webkitBoxOrient: style.getPropertyValue('-webkit-box-orient'),
+    display: style.display,
+  };
+}
+
+function captureControl(element: HTMLElement | null): ControlSnapshot | undefined {
+  if (!element || !element.isConnected) return undefined;
+  const rect = readRect(element);
+  if (!rect) return undefined;
+  const style = window.getComputedStyle(element);
+  const svg = element.querySelector<SVGSVGElement>('svg');
+  const attrWidth = svg ? Number.parseFloat(svg.getAttribute('width') ?? '') : Number.NaN;
+  const svgRect = svg ? readRect(svg) : null;
+  return {
+    element,
+    rect,
+    backgroundColor: style.backgroundColor,
+    color: style.color,
+    boxShadow: style.boxShadow,
+    borderRadius: style.borderRadius || '50%',
+    icon: svg ? (svg.cloneNode(true) as SVGSVGElement) : undefined,
+    iconSize: Number.isFinite(attrWidth) && attrWidth > 0 ? attrWidth : (svgRect?.width ?? 20),
+  };
+}
+
+function resolveColorFromComputed(element: HTMLElement, cssValue: string, fallback: string): string {
+  const probe = document.createElement('span');
+  probe.style.color = cssValue;
+  probe.style.display = 'none';
+  element.appendChild(probe);
+  const resolved = window.getComputedStyle(probe).color;
+  probe.remove();
+  return resolved || fallback;
+}
+
+function captureMiniProgress(element: HTMLElement | null): ProgressSnapshot | undefined {
+  if (!element || !element.isConnected) return undefined;
+  const rect = readRect(element);
+  if (!rect) return undefined;
+  const fill = element.querySelector<HTMLElement>('span');
+  const style = window.getComputedStyle(element);
+  const fillStyle = fill ? window.getComputedStyle(fill) : null;
+  const widthPercent = Number.parseFloat(fill?.style.width ?? '0');
+  return {
+    element,
+    rect,
+    progress: Number.isFinite(widthPercent) ? Math.min(100, Math.max(0, widthPercent)) : 0,
+    fillColor: fillStyle?.backgroundColor || resolveColorFromComputed(element, 'var(--player-artwork-accent, var(--color-accent))', 'rgb(212, 161, 125)'),
+    trackColor: style.backgroundColor || 'rgba(226, 235, 229, 0.14)',
+  };
+}
+
+function captureContainer(element: HTMLElement | null): ContainerSnapshot | undefined {
+  if (!element || !element.isConnected) return undefined;
+  const rect = readRect(element);
+  if (!rect) return undefined;
+  const style = window.getComputedStyle(element);
+  return {
+    element,
+    rect,
+    backgroundColor: style.backgroundColor,
+    border: style.border,
+    borderRadius: style.borderRadius || '0px',
+    boxShadow: style.boxShadow,
+  };
+}
+
+function captureTimelineProgress(input: HTMLInputElement | null): ProgressSnapshot | undefined {
+  if (!input || !input.isConnected) return undefined;
+  const rect = readRect(input);
+  if (!rect) return undefined;
+  const max = Number.parseFloat(input.max) || 1;
+  const value = Number.parseFloat(input.value) || 0;
+  const progress = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
+  const trackHeight = 5;
+  return {
+    element: input,
+    rect: {
+      left: rect.left,
+      top: rect.top + (rect.height - trackHeight) / 2,
+      width: rect.width,
+      height: trackHeight,
+    },
+    progress,
+    fillColor: resolveColorFromComputed(input, 'var(--player-artwork-accent, var(--color-accent))', 'rgb(212, 161, 125)'),
+    trackColor: resolveColorFromComputed(input, 'var(--color-border-strong)', 'rgba(226, 235, 229, 0.18)'),
   };
 }
 
@@ -146,8 +340,7 @@ function cleanupTransition(current: ActiveTransition): void {
   current.animations.forEach((animation) => animation.cancel());
   window.removeEventListener('resize', current.resizeHandler);
   current.restoreVisibility.forEach((restore) => restore());
-  current.overlay.remove();
-  current.clipDefinitions.remove();
+  current.overlays.forEach((element) => element.remove());
 }
 
 function cancelActiveTransition(): void {
@@ -299,6 +492,51 @@ export function interpolateClipPathData(
   });
 }
 
+/**
+ * Scales a normalized (0..1) SVG path into pixel coordinates for CSS clip-path
+ * at the current travelling frame size.
+ */
+export function scaleNormalizedClipPath(
+  normalizedPath: string,
+  width: number,
+  height: number,
+): string | null {
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 0;
+  const safeHeight = Number.isFinite(height) && height > 0 ? height : 0;
+  if (safeWidth <= 0 || safeHeight <= 0) return null;
+
+  const parts: string[] = [];
+  let currentCommand = '';
+  let coordIndex = 0;
+
+  for (const match of normalizedPath.matchAll(PATH_TOKEN_PATTERN)) {
+    const command = match[1];
+    const numberToken = match[2];
+    if (command) {
+      currentCommand = command.toUpperCase();
+      coordIndex = 0;
+      parts.push(currentCommand);
+      continue;
+    }
+    if (!numberToken) continue;
+
+    const value = Number(numberToken);
+    if (!Number.isFinite(value)) return null;
+
+    if (currentCommand === 'H') {
+      parts.push(formatNumber(value * safeWidth));
+    } else if (currentCommand === 'V') {
+      parts.push(formatNumber(value * safeHeight));
+    } else {
+      const axisSize = coordIndex % 2 === 0 ? safeWidth : safeHeight;
+      parts.push(formatNumber(value * axisSize));
+      coordIndex += 1;
+    }
+  }
+
+  return parts.length > 0 ? parts.join(' ') : null;
+}
+
 function bezierCoordinate(progress: number, firstControl: number, secondControl: number): number {
   const inverse = 1 - progress;
   return 3 * inverse * inverse * progress * firstControl +
@@ -315,11 +553,25 @@ function easedMorphProgress(progress: number): number {
   let upper = 1;
   for (let iteration = 0; iteration < 18; iteration += 1) {
     const middle = (lower + upper) / 2;
-    if (bezierCoordinate(middle, 0.22, 0.36) < amount) lower = middle;
+    if (bezierCoordinate(middle, MORPH_EASING_X1, MORPH_EASING_X2) < amount) lower = middle;
     else upper = middle;
   }
   const parameter = (lower + upper) / 2;
-  return bezierCoordinate(parameter, 1, 1);
+  return bezierCoordinate(parameter, MORPH_EASING_Y1, MORPH_EASING_Y2);
+}
+
+function applyMorphShapeFrame(
+  clipFrame: HTMLDivElement,
+  normalizedPath: string,
+  width: number,
+  height: number,
+): void {
+  const pixelPath = scaleNormalizedClipPath(normalizedPath, width, height);
+  if (!pixelPath) return;
+
+  const cssPath = `path("${pixelPath}")`;
+  clipFrame.style.clipPath = cssPath;
+  clipFrame.style.setProperty('-webkit-clip-path', cssPath);
 }
 
 function animateClipPath(
@@ -327,26 +579,42 @@ function animateClipPath(
   animation: Animation,
   startPath: string,
   endPath: string,
+  fromRect: ArtworkRect,
+  toRect: ArtworkRect,
 ): void {
   const startedAt = window.performance.now();
 
   const update = (timestamp: number) => {
     if (activeTransition !== current) return;
 
-    const animationTime = typeof animation.currentTime === 'number'
-      ? animation.currentTime
-      : timestamp - startedAt;
+    const rawTime = animation.currentTime;
+    const animationTime = typeof rawTime === 'number'
+      ? rawTime
+      : Math.max(0, timestamp - startedAt);
     const linearProgress = Math.min(1, Math.max(0, animationTime / MORPH_DURATION));
     const easedProgress = easedMorphProgress(linearProgress);
-    const nextPath = interpolateClipPathData(startPath, endPath, easedProgress);
+    const nextNormalizedPath = interpolateClipPathData(startPath, endPath, easedProgress);
+    const currentWidth = fromRect.width + (toRect.width - fromRect.width) * easedProgress;
+    const currentHeight = fromRect.height + (toRect.height - fromRect.height) * easedProgress;
 
-    // Keep the last valid clip in place if a browser frame is delayed; never clear the mask.
-    if (nextPath) current.clipPathElement.setAttribute('d', nextPath);
+    if (nextNormalizedPath) {
+      applyMorphShapeFrame(
+        current.clipFrame,
+        nextNormalizedPath,
+        currentWidth,
+        currentHeight,
+      );
+    }
 
     if (linearProgress < 1) {
       current.clipPathFrame = window.requestAnimationFrame(update);
     } else {
-      current.clipPathElement.setAttribute('d', endPath);
+      applyMorphShapeFrame(
+        current.clipFrame,
+        endPath,
+        toRect.width,
+        toRect.height,
+      );
       current.clipPathFrame = null;
     }
   };
@@ -375,8 +643,8 @@ function animateSupportingUi(screen: HTMLElement, direction: 'open' | 'close', a
       : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0, transform: 'translateY(7px)' }];
     try {
       animations.push(element.animate(frames, {
-        duration: direction === 'open' ? 470 : 390,
-        delay: direction === 'open' ? 70 : 0,
+        duration: direction === 'open' ? 520 : 420,
+        delay: direction === 'open' ? 110 : 0,
         easing: direction === 'open' ? MORPH_EASING : 'cubic-bezier(0.4, 0, 1, 1)',
         fill: 'both',
       }));
@@ -384,6 +652,27 @@ function animateSupportingUi(screen: HTMLElement, direction: 'open' | 'close', a
       // The artwork transition remains usable if an individual UI animation is unsupported.
     }
   });
+
+  const progressOutline = screen.querySelector<HTMLElement>('.np-playing-progress-canvas');
+  if (progressOutline && typeof progressOutline.animate === 'function') {
+    const opacity = Number.parseFloat(window.getComputedStyle(progressOutline).opacity);
+    try {
+      const outlineAnimation = progressOutline.animate(
+        direction === 'open'
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0 }],
+        {
+          duration: direction === 'open' ? 320 : 220,
+          delay: direction === 'open' ? MORPH_DURATION - 140 : 0,
+          easing: direction === 'open' ? 'cubic-bezier(0.22, 1, 0.36, 1)' : 'ease-out',
+          fill: direction === 'open' ? 'backwards' : 'both',
+        },
+      );
+      if (direction === 'close') animations.push(outlineAnimation);
+    } catch {
+      // Ignore unsupported outline fade.
+    }
+  }
 }
 
 function finishTransition(token: number): void {
@@ -391,7 +680,9 @@ function finishTransition(token: number): void {
   if (!current || current.token !== token) return;
 
   if (current.direction === 'open') {
-    cleanupTransition(current);
+    // Swap visibility and remove overlays in the same animation frame so the
+    // real elements and morph clones are never composited on top of each other.
+    window.requestAnimationFrame(() => cleanupTransition(current));
     return;
   }
 
@@ -408,16 +699,312 @@ function finishForResize(token: number): void {
   cleanupTransition(current);
 }
 
+function createTextClone(snapshot: TextSnapshot, left: number, top: number): HTMLDivElement {
+  const clone = document.createElement('div');
+  clone.setAttribute('aria-hidden', 'true');
+  clone.textContent = snapshot.text;
+  Object.assign(clone.style, {
+    position: 'fixed',
+    left: formatNumber(left) + 'px',
+    top: formatNumber(top) + 'px',
+    width: formatNumber(snapshot.rect.width) + 'px',
+    margin: '0',
+    padding: '0',
+    zIndex: '10002',
+    pointerEvents: 'none',
+    transformOrigin: 'left top',
+    fontFamily: snapshot.fontFamily,
+    fontSize: snapshot.fontSize,
+    fontWeight: snapshot.fontWeight,
+    letterSpacing: snapshot.letterSpacing,
+    lineHeight: snapshot.lineHeight,
+    color: snapshot.color,
+    whiteSpace: snapshot.whiteSpace,
+    overflow: snapshot.whiteSpace === 'nowrap' || snapshot.display === '-webkit-box' ? 'hidden' : 'visible',
+    textOverflow: snapshot.whiteSpace === 'nowrap' ? 'ellipsis' : 'clip',
+    willChange: 'transform, opacity',
+  });
+  if (snapshot.display === '-webkit-box' && snapshot.webkitLineClamp && snapshot.webkitLineClamp !== 'none') {
+    clone.style.display = '-webkit-box';
+    clone.style.setProperty('-webkit-box-orient', snapshot.webkitBoxOrient || 'vertical');
+    clone.style.setProperty('-webkit-line-clamp', snapshot.webkitLineClamp);
+  }
+  return clone;
+}
+
+function animateTextPair(
+  pair: TextMorphPair | undefined,
+  overlays: HTMLElement[],
+  animations: Animation[],
+  restoreVisibility: Array<() => void>,
+): void {
+  if (!pair) return;
+  const { from, to } = pair;
+  const fromSize = Number.parseFloat(from.fontSize) || 12;
+  const toSize = Number.parseFloat(to.fontSize) || 12;
+  const ratio = toSize / fromSize;
+  const fromEndScale = ratio >= 1 ? Math.min(1.18, ratio) : Math.max(0.84, ratio);
+  const toStartScale = ratio >= 1 ? Math.max(0.86, 1 / ratio) : Math.min(1.16, 1 / ratio);
+  const dx = to.rect.left - from.rect.left;
+  const dy = to.rect.top - from.rect.top;
+
+  const fromClone = createTextClone(from, from.rect.left, from.rect.top);
+  const toClone = createTextClone(to, from.rect.left, from.rect.top);
+  if (typeof fromClone.animate !== 'function' || typeof toClone.animate !== 'function') return;
+
+  restoreVisibility.push(hideElement(from.element), hideElement(to.element));
+  document.body.appendChild(fromClone);
+  document.body.appendChild(toClone);
+  overlays.push(fromClone, toClone);
+
+  const timing: KeyframeAnimationOptions = {
+    duration: MORPH_DURATION,
+    easing: MORPH_EASING,
+    fill: 'both',
+  };
+  animations.push(fromClone.animate(
+    [
+      { transform: 'translate3d(0px, 0px, 0) scale(1)', opacity: 1, offset: 0 },
+      {
+        transform: `translate3d(${formatNumber(dx * 0.45)}px, ${formatNumber(dy * 0.45)}px, 0) scale(${formatNumber(1 + (fromEndScale - 1) * 0.65)})`,
+        opacity: 0,
+        offset: 0.45,
+      },
+      { transform: `translate3d(${formatNumber(dx)}px, ${formatNumber(dy)}px, 0) scale(${formatNumber(fromEndScale)})`, opacity: 0, offset: 1 },
+    ],
+    timing,
+  ));
+  animations.push(toClone.animate(
+    [
+      { transform: `translate3d(0px, 0px, 0) scale(${formatNumber(toStartScale)})`, opacity: 0, offset: 0 },
+      {
+        transform: `translate3d(${formatNumber(dx * 0.22)}px, ${formatNumber(dy * 0.22)}px, 0) scale(${formatNumber(toStartScale + (1 - toStartScale) * 0.22)})`,
+        opacity: 0,
+        offset: 0.22,
+      },
+      { transform: `translate3d(${formatNumber(dx)}px, ${formatNumber(dy)}px, 0) scale(1)`, opacity: 1, offset: 1 },
+    ],
+    timing,
+  ));
+}
+
+function animateControlPair(
+  pair: ControlMorphPair | undefined,
+  overlays: HTMLElement[],
+  animations: Animation[],
+  restoreVisibility: Array<() => void>,
+): void {
+  if (!pair) return;
+  const { from, to } = pair;
+  const clone = document.createElement('div');
+  if (typeof clone.animate !== 'function') return;
+
+  clone.setAttribute('aria-hidden', 'true');
+  Object.assign(clone.style, {
+    position: 'fixed',
+    left: formatNumber(from.rect.left) + 'px',
+    top: formatNumber(from.rect.top) + 'px',
+    width: formatNumber(from.rect.width) + 'px',
+    height: formatNumber(from.rect.height) + 'px',
+    display: 'grid',
+    placeItems: 'center',
+    border: '0',
+    borderRadius: to.borderRadius,
+    backgroundColor: from.backgroundColor,
+    color: from.color,
+    boxShadow: from.boxShadow,
+    zIndex: '10002',
+    pointerEvents: 'none',
+    willChange: 'left, top, width, height, background-color, color, box-shadow',
+  });
+
+  const icon = to.icon ?? from.icon;
+  if (icon) {
+    Object.assign(icon.style, {
+      display: 'block',
+      width: formatNumber(from.iconSize) + 'px',
+      height: formatNumber(from.iconSize) + 'px',
+      pointerEvents: 'none',
+    });
+    clone.appendChild(icon);
+  }
+
+  restoreVisibility.push(hideElement(from.element), hideElement(to.element));
+  document.body.appendChild(clone);
+  overlays.push(clone);
+
+  const timing: KeyframeAnimationOptions = {
+    duration: MORPH_DURATION,
+    easing: MORPH_EASING,
+    fill: 'both',
+  };
+  const fromGeom = calculateArtworkGeometry(from.rect, to.rect);
+  animations.push(clone.animate(
+    [
+      {
+        ...fromGeom.from,
+        backgroundColor: from.backgroundColor,
+        color: from.color,
+        boxShadow: from.boxShadow,
+      },
+      {
+        ...fromGeom.to,
+        backgroundColor: to.backgroundColor,
+        color: to.color,
+        boxShadow: to.boxShadow,
+      },
+    ],
+    timing,
+  ));
+  if (icon) {
+    animations.push(icon.animate(
+      [
+        { width: formatNumber(from.iconSize) + 'px', height: formatNumber(from.iconSize) + 'px' },
+        { width: formatNumber(to.iconSize) + 'px', height: formatNumber(to.iconSize) + 'px' },
+      ],
+      timing,
+    ));
+  }
+}
+
+function animateProgressPair(
+  pair: ProgressMorphPair | undefined,
+  overlays: HTMLElement[],
+  animations: Animation[],
+  restoreVisibility: Array<() => void>,
+): void {
+  if (!pair) return;
+  const { from, to } = pair;
+  const clone = document.createElement('div');
+  const fill = document.createElement('span');
+  if (typeof clone.animate !== 'function') return;
+
+  const progress = to.progress || from.progress;
+  const thumb = document.createElement('span');
+  clone.setAttribute('aria-hidden', 'true');
+  Object.assign(clone.style, {
+    position: 'fixed',
+    left: formatNumber(from.rect.left) + 'px',
+    top: formatNumber(from.rect.top) + 'px',
+    width: formatNumber(from.rect.width) + 'px',
+    height: formatNumber(from.rect.height) + 'px',
+    overflow: 'visible',
+    borderRadius: '999px',
+    backgroundColor: from.trackColor,
+    zIndex: '10002',
+    pointerEvents: 'none',
+    willChange: 'left, top, width, height, background-color',
+  });
+  Object.assign(fill.style, {
+    display: 'block',
+    height: '100%',
+    width: formatNumber(progress) + '%',
+    borderRadius: '999px',
+    backgroundColor: from.fillColor,
+  });
+  const isOpening = to.rect.height >= from.rect.height;
+  const thumbLeft = `calc(${formatNumber(progress)}% + ${formatNumber(7 - progress * 0.14)}px)`;
+  Object.assign(thumb.style, {
+    position: 'absolute',
+    left: thumbLeft,
+    top: '50%',
+    width: '14px',
+    height: '14px',
+    transform: isOpening ? 'translate(-50%, -50%) scale(0.5)' : 'translate(-50%, -50%) scale(1)',
+    borderRadius: '50%',
+    border: '2px solid var(--color-background)',
+    backgroundColor: isOpening ? to.fillColor : from.fillColor,
+    boxSizing: 'border-box',
+    opacity: isOpening ? '0' : '1',
+  });
+  clone.appendChild(fill);
+  clone.appendChild(thumb);
+
+  restoreVisibility.push(hideElement(from.element), hideElement(to.element));
+  document.body.appendChild(clone);
+  overlays.push(clone);
+
+  const timing: KeyframeAnimationOptions = {
+    duration: MORPH_DURATION,
+    easing: MORPH_EASING,
+    fill: 'both',
+  };
+  const geom = calculateArtworkGeometry(from.rect, to.rect);
+  animations.push(clone.animate(
+    [
+      { ...geom.from, backgroundColor: from.trackColor },
+      { ...geom.to, backgroundColor: to.trackColor },
+    ],
+    timing,
+  ));
+  animations.push(fill.animate(
+    [
+      { backgroundColor: from.fillColor },
+      { backgroundColor: to.fillColor },
+    ],
+    timing,
+  ));
+  animations.push(thumb.animate(
+    isOpening
+      ? [
+          { opacity: 0, transform: 'translate(-50%, -50%) scale(0.5)', offset: 0 },
+          { opacity: 0, transform: 'translate(-50%, -50%) scale(0.5)', offset: 0.3 },
+          { opacity: 1, transform: 'translate(-50%, -50%) scale(1)', offset: 0.95 },
+          { opacity: 1, transform: 'translate(-50%, -50%) scale(1)', offset: 1 },
+        ]
+      : [
+          { opacity: 1, transform: 'translate(-50%, -50%) scale(1)', offset: 0 },
+          { opacity: 0, transform: 'translate(-50%, -50%) scale(0.5)', offset: 0.45 },
+          { opacity: 0, transform: 'translate(-50%, -50%) scale(0.5)', offset: 1 },
+        ],
+    timing,
+  ));
+}
+
+function animateContainerPair(
+  pair: ContainerMorphPair | undefined,
+  _overlays: HTMLElement[],
+  animations: Animation[],
+): void {
+  if (!pair) return;
+  const { from, to } = pair;
+  const isOpening = to.rect.height >= from.rect.height;
+  const target = isOpening ? from.element : to.element;
+  if (typeof target.animate !== 'function') return;
+
+  animations.push(target.animate(
+    isOpening
+      ? [
+          { opacity: 1, transform: 'translateY(0px) scale(1)' },
+          { opacity: 0, transform: 'translateY(6px) scale(0.985)' },
+        ]
+      : [
+          { opacity: 0, transform: 'translateY(6px) scale(0.985)' },
+          { opacity: 1, transform: 'translateY(0px) scale(1)' },
+        ],
+    {
+      duration: isOpening ? 240 : 320,
+      delay: isOpening ? 0 : Math.max(0, MORPH_DURATION - 320),
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      fill: 'both',
+    },
+  ));
+}
+
 function startMorph(
   direction: 'open' | 'close',
   from: ArtworkSource,
   to: ArtworkTarget,
   screen: HTMLElement,
   onClose?: () => void,
+  textPairs: Array<TextMorphPair | undefined> = [],
+  controlPair?: ControlMorphPair,
+  progressPair?: ProgressMorphPair,
+  containerPair?: ContainerMorphPair,
 ): void {
   const overlay = document.createElement('div');
-  const artworkSvg = document.createElementNS(SVG_NAMESPACE, 'svg');
-  const image = document.createElementNS(SVG_NAMESPACE, 'image');
+  const clipFrame = document.createElement('div');
+  const shade = document.createElement('div');
   if (typeof overlay.animate !== 'function' || typeof screen.animate !== 'function') {
     onClose?.();
     return;
@@ -426,6 +1013,13 @@ function startMorph(
   const geometry = calculateArtworkGeometry(from.rect, to.rect);
   const startPath = clipPathFor(from);
   const endPath = clipPathFor(to);
+  const compatibleStartPath = interpolateClipPathData(startPath, endPath, 0);
+  if (!compatibleStartPath) {
+    // Do not create an unmasked overlay if the two source shapes cannot be interpolated.
+    if (direction === 'close') onClose?.();
+    return;
+  }
+
   overlay.setAttribute('aria-hidden', 'true');
   Object.assign(overlay.style, {
     position: 'fixed',
@@ -434,76 +1028,94 @@ function startMorph(
     width: geometry.from.width,
     height: geometry.from.height,
     boxSizing: 'border-box',
-    overflow: 'hidden',
+    overflow: 'visible',
     padding: '0',
     margin: '0',
     zIndex: '10001',
     pointerEvents: 'none',
     willChange: 'left, top, width, height',
-    // Keep rectangular CSS decoration off the moving frame. The artwork image
-    // itself is clipped inside the SVG to the interpolated silhouette.
+    // Keep the outer overlay completely transparent and borderless so no rectangular
+    // box, border, or box-shadow ever appears around the morphing U-shape.
     border: '0',
     borderRadius: '0px',
     boxShadow: 'none',
-    backgroundColor: from.visual.backgroundColor,
+    backgroundColor: 'transparent',
   });
 
-  // Render the travelling artwork and its animated mask in one SVG tree.
-  // This avoids cross-document CSS clip-path URL resolution on a temporary HTML
-  // overlay, which can leave the image rectangular until the destination appears.
-  artworkSvg.setAttribute('viewBox', '0 0 1 1');
-  artworkSvg.setAttribute('preserveAspectRatio', 'none');
-  artworkSvg.setAttribute('aria-hidden', 'true');
-  Object.assign(artworkSvg.style, {
+  Object.assign(clipFrame.style, {
     position: 'absolute',
     inset: '0',
-    display: 'block',
-    width: '100%',
-    height: '100%',
-    overflow: 'visible',
+    display: 'grid',
+    placeItems: 'center',
+    overflow: 'hidden',
     pointerEvents: 'none',
+    backgroundColor: from.visual.backgroundColor || 'var(--color-surface)',
+    backgroundImage: 'linear-gradient(145deg, var(--color-surface-elevated), var(--color-surface))',
+    color: 'var(--color-accent)',
   });
-  image.setAttribute('href', from.src);
-  image.setAttribute('x', '0');
-  image.setAttribute('y', '0');
-  image.setAttribute('width', '1');
-  image.setAttribute('height', '1');
-  image.setAttribute('preserveAspectRatio', to.visual.objectFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet');
-  image.setAttribute('pointer-events', 'none');
-  artworkSvg.appendChild(image);
-  overlay.appendChild(artworkSvg);
 
-  const compatibleStartPath = interpolateClipPathData(startPath, endPath, 0);
-  if (!compatibleStartPath) {
-    // Do not create an unmasked overlay if the two source shapes cannot be interpolated.
-    if (direction === 'close') onClose?.();
-    return;
+  if (from.src) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.draggable = false;
+    image.decoding = 'async';
+    image.src = from.src;
+    Object.assign(image.style, {
+      display: 'block',
+      width: '100%',
+      height: '100%',
+      objectFit: to.visual.objectFit === 'contain' ? 'contain' : 'cover',
+      objectPosition: 'center',
+      pointerEvents: 'none',
+    });
+    clipFrame.appendChild(image);
+  } else if (from.fallbackIcon) {
+    Object.assign(from.fallbackIcon.style, {
+      width: '28%',
+      height: '28%',
+      maxWidth: '48px',
+      maxHeight: '48px',
+      pointerEvents: 'none',
+    });
+    clipFrame.appendChild(from.fallbackIcon);
   }
 
-  const token = ++transitionToken;
-  const clipPathId = 'artwork-morph-clip-' + token;
-  const clipDefinitions = artworkSvg;
-  const definitions = document.createElementNS(SVG_NAMESPACE, 'defs');
-  const clipPath = document.createElementNS(SVG_NAMESPACE, 'clipPath');
-  const clipPathElement = document.createElementNS(SVG_NAMESPACE, 'path');
-  clipPath.setAttribute('id', clipPathId);
-  // The SVG viewBox is normalized to 0..1, so user-space clip coordinates stay
-  // aligned with the image regardless of the overlay's animated pixel dimensions.
-  clipPath.setAttribute('clipPathUnits', 'userSpaceOnUse');
-  clipPathElement.setAttribute('d', startPath);
-  clipPath.appendChild(clipPathElement);
-  definitions.appendChild(clipPath);
-  artworkSvg.insertBefore(definitions, image);
-  image.setAttribute('clip-path', 'url(#' + clipPathId + ')');
+  Object.assign(shade.style, {
+    position: 'absolute',
+    inset: '0',
+    pointerEvents: 'none',
+    background: 'linear-gradient(180deg, transparent 48%, rgb(4 6 6 / 9%) 72%, rgb(4 6 6 / 54%) 100%)',
+    opacity: direction === 'open' ? '0' : '1',
+  });
+  clipFrame.appendChild(shade);
+
+  // Set the exact initial clip-path synchronously before appending so frame 0 is never rectangular.
+  applyMorphShapeFrame(
+    clipFrame,
+    startPath,
+    from.rect.width,
+    from.rect.height,
+  );
+
+  overlay.appendChild(clipFrame);
   document.body.appendChild(overlay);
 
-  const restoreVisibility = [hideElement(from.element), hideElement(to.element)];
+  const token = ++transitionToken;
+  const overlays: HTMLElement[] = [overlay];
+  const targetSurface = to.element.querySelector<HTMLElement>('.np-playing-artwork, .np-album-artwork');
+  const targetShade = to.element.querySelector<HTMLElement>('.np-playing-artwork__shade');
+  const restoreVisibility = targetSurface
+    ? [
+        hideElement(from.element),
+        hideElement(targetSurface),
+        ...(targetShade ? [hideElement(targetShade)] : []),
+      ]
+    : [hideElement(from.element), hideElement(to.element)];
   const current: ActiveTransition = {
     token,
     direction,
-    overlay,
-    clipDefinitions,
-    clipPathElement,
+    overlays,
+    clipFrame,
     clipPathFrame: null,
     animations: [],
     restoreVisibility,
@@ -520,10 +1132,18 @@ function startMorph(
         : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0 }],
       { duration: MORPH_DURATION, easing: MORPH_EASING, fill: 'both' },
     ));
+    current.animations.push(shade.animate(
+      direction === 'open' ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }],
+      { duration: MORPH_DURATION, easing: MORPH_EASING, fill: 'both' },
+    ));
+    animateContainerPair(containerPair, current.overlays, current.animations);
+    textPairs.forEach((pair) => animateTextPair(pair, current.overlays, current.animations, current.restoreVisibility));
+    animateControlPair(controlPair, current.overlays, current.animations, current.restoreVisibility);
+    animateProgressPair(progressPair, current.overlays, current.animations, current.restoreVisibility);
     const artworkAnimation = overlay.animate(
       [
-        { ...geometry.from, border: from.visual.border, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
-        { ...geometry.to, border: to.visual.border, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
+        geometry.from,
+        geometry.to,
       ],
       {
         duration: MORPH_DURATION,
@@ -532,10 +1152,15 @@ function startMorph(
       },
     );
     current.animations.push(artworkAnimation);
-    animateClipPath(current, artworkAnimation, startPath, endPath);
+    animateClipPath(current, artworkAnimation, startPath, endPath, from.rect, to.rect);
     animateSupportingUi(screen, direction, current.animations);
     artworkAnimation.onfinish = () => {
-      current.clipPathElement.setAttribute('d', endPath);
+      applyMorphShapeFrame(
+        current.clipFrame,
+        endPath,
+        to.rect.width,
+        to.rect.height,
+      );
       finishTransition(token);
     };
     window.addEventListener('resize', current.resizeHandler, { once: true });
@@ -557,7 +1182,19 @@ export function openNowPlayingWithMorph(trackId: string, onOpen: () => void): vo
     const miniButton = miniArtwork?.closest<HTMLElement>('.mini-player__open');
     if (miniArtwork && miniButton?.dataset.trackId === trackId) {
       const source = captureSource(miniArtwork, miniArtwork);
-      if (source) pendingOpen = { trackId, source, version: pendingVersion };
+      if (source) {
+        const miniPlayer = miniButton.closest<HTMLElement>('.mini-player');
+        pendingOpen = {
+          trackId,
+          source,
+          title: captureText(miniButton.querySelector<HTMLElement>('.mini-player__title')),
+          artist: captureText(miniButton.querySelector<HTMLElement>('.mini-player__artist')),
+          playButton: captureControl(miniPlayer?.querySelector<HTMLElement>('.mini-player__toggle') ?? null),
+          progressBar: captureMiniProgress(miniPlayer?.querySelector<HTMLElement>('.mini-player__progress') ?? null),
+          container: captureContainer(miniPlayer),
+          version: pendingVersion,
+        };
+      }
     }
   }
   onOpen();
@@ -577,10 +1214,28 @@ export function beginPendingArtworkMorph(trackId: string): void {
     const target = screen && destination && surface ? captureTarget(destination, surface) : null;
 
     if (screen && target) {
+      const toTitle = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy h1'));
+      const toArtist = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy p'));
+      const toPlayButton = captureControl(screen.querySelector<HTMLElement>('.np-playing-controls .playback-main-control'));
+      const toProgressBar = captureTimelineProgress(screen.querySelector<HTMLInputElement>('.np-playing-timeline input[type="range"]'));
+      const toContainer = captureContainer(screen.querySelector<HTMLElement>('.now-playing-screen'));
+      const textPairs: Array<TextMorphPair | undefined> = [
+        pending.title && toTitle ? { from: pending.title, to: toTitle } : undefined,
+        pending.artist && toArtist ? { from: pending.artist, to: toArtist } : undefined,
+      ];
+      const controlPair = pending.playButton && toPlayButton
+        ? { from: pending.playButton, to: toPlayButton }
+        : undefined;
+      const progressPair = pending.progressBar && toProgressBar
+        ? { from: pending.progressBar, to: toProgressBar }
+        : undefined;
+      const containerPair = pending.container && toContainer
+        ? { from: pending.container, to: toContainer }
+        : undefined;
       pendingOpen = null;
       pendingVersion += 1;
       activeAttemptVersion = null;
-      startMorph('open', pending.source, target, screen);
+      startMorph('open', pending.source, target, screen, undefined, textPairs, controlPair, progressPair, containerPair);
       return;
     }
 
@@ -627,5 +1282,29 @@ export function closeNowPlayingWithMorph(trackId: string, onClose: () => void): 
     onClose();
     return;
   }
-  startMorph('close', from, to, screen, onClose);
+  const miniPlayer = miniButton.closest<HTMLElement>('.mini-player');
+  const fromTitle = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy h1'));
+  const fromArtist = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy p'));
+  const toTitle = captureText(miniButton.querySelector<HTMLElement>('.mini-player__title'));
+  const toArtist = captureText(miniButton.querySelector<HTMLElement>('.mini-player__artist'));
+  const fromPlayButton = captureControl(screen.querySelector<HTMLElement>('.np-playing-controls .playback-main-control'));
+  const toPlayButton = captureControl(miniPlayer?.querySelector<HTMLElement>('.mini-player__toggle') ?? null);
+  const fromProgressBar = captureTimelineProgress(screen.querySelector<HTMLInputElement>('.np-playing-timeline input[type="range"]'));
+  const toProgressBar = captureMiniProgress(miniPlayer?.querySelector<HTMLElement>('.mini-player__progress') ?? null);
+  const fromContainer = captureContainer(screen.querySelector<HTMLElement>('.now-playing-screen'));
+  const toContainer = captureContainer(miniPlayer);
+  const textPairs: Array<TextMorphPair | undefined> = [
+    fromTitle && toTitle ? { from: fromTitle, to: toTitle } : undefined,
+    fromArtist && toArtist ? { from: fromArtist, to: toArtist } : undefined,
+  ];
+  const controlPair = fromPlayButton && toPlayButton
+    ? { from: fromPlayButton, to: toPlayButton }
+    : undefined;
+  const progressPair = fromProgressBar && toProgressBar
+    ? { from: fromProgressBar, to: toProgressBar }
+    : undefined;
+  const containerPair = fromContainer && toContainer
+    ? { from: fromContainer, to: toContainer }
+    : undefined;
+  startMorph('close', from, to, screen, onClose, textPairs, controlPair, progressPair, containerPair);
 }

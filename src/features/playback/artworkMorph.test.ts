@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateArtworkGeometry, expandedDestinationPath, expandedNormalizedClipPath, interpolateClipPathData, normalizedRoundedSquarePath, roundedSquarePath } from './artworkMorph';
+import { calculateArtworkGeometry, expandedDestinationPath, expandedNormalizedClipPath, interpolateClipPathData, normalizedRoundedSquarePath, roundedSquarePath, scaleNormalizedClipPath } from './artworkMorph';
 
 describe('calculateArtworkGeometry', () => {
   it('animates the measured position and both dimensions to the full Now Playing artwork bounds', () => {
@@ -130,5 +130,14 @@ describe('normalized shared-element clip geometry', () => {
     expect(closingMidpoint).toBe(openingMidpoint);
     expect(interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 0)).toBe(nowPlayingShape);
     expect(interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 1)).toBe(miniPlayerShape);
+  });
+
+  it('scales interpolated normalized paths into pixel coordinates for CSS clip-path', () => {
+    const scaled = scaleNormalizedClipPath(nowPlayingShape ?? '', 360, 360);
+    expect(scaled).not.toBeNull();
+    expect(scaled).toContain('M 20.002 20.002 H 339.998');
+    expect(scaled).toContain('V 249.998');
+    expect(scaled).toContain('180 339.998');
+    expect(scaleNormalizedClipPath(miniPlayerShape, 0, 40)).toBeNull();
   });
 });

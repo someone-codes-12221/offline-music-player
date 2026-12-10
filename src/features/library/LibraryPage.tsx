@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Disc3, Heart, ListMusic, Mic2, MoreHorizontal, Music2, Play, RefreshCw,
+  Disc3, Heart, ListMusic, Mic2, MoreHorizontal, Music2, Play,
   Folder, FolderMinus, FolderPlus, FileAudio, AlertCircle, Check, X,
 } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
@@ -52,13 +52,19 @@ export function LibraryPage() {
   const [listLimits, setListLimits] = useState<Record<LibrarySection, number>>({
     songs: 80, albums: 80, artists: 80, playlists: 80, favourites: 80,
   });
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sourcesParam = searchParams.get('sources') === '1';
   const requestedSection = searchParams.get('type');
-  const activeSection: LibrarySection =
+  const validSection: LibrarySection | null =
     requestedSection === 'songs' || requestedSection === 'albums' || requestedSection === 'artists' ||
     requestedSection === 'playlists' || requestedSection === 'favourites'
       ? requestedSection
-      : 'songs';
+      : null;
+  const [retainedSection, setRetainedSection] = useState<LibrarySection>(validSection ?? 'songs');
+  if (validSection && validSection !== retainedSection) {
+    setRetainedSection(validSection);
+  }
+  const activeSection: LibrarySection = validSection ?? retainedSection;
   const listLimit = listLimits[activeSection];
   const loadMore = () => setListLimits((limits) => ({
     ...limits,
@@ -69,7 +75,8 @@ export function LibraryPage() {
   const [scanning, setScanning] = useState(false);
   const [scanStats, setScanStats] = useState<ScanStats>(initialStats);
   const [notice, setNotice] = useState('');
-  const [sourceManagerOpen, setSourceManagerOpen] = useState(false);
+  const [sourceManagerOpen, setSourceManagerOpen] = useState(sourcesParam);
+  const isSourceManagerOpen = sourceManagerOpen || sourcesParam;
   const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
   const [openTrackMenu, setOpenTrackMenu] = useState<string | null>(null);
   const [showExcluded, setShowExcluded] = useState(false);
@@ -363,23 +370,23 @@ export function LibraryPage() {
       <input ref={directoryInput} className="library-hidden-input" type="file" multiple onChange={(event) => void onDirectoryInput(event)} />
       <input ref={fileInput} className="library-hidden-input" type="file" multiple accept={SUPPORTED_AUDIO_ACCEPT} onChange={(event) => void onFileInput(event)} />
 
-      <div className="library-toolbar">
-        <span className="eyebrow">{visibleTracks.length.toString().padStart(2, '0')} TRACKS IN YOUR LIBRARY</span>
-        <div className="library-toolbar__actions">
-          <button className="library-quiet-action" type="button" onClick={() => setSourceManagerOpen((open) => !open)} aria-expanded={sourceManagerOpen}>
-            <Folder size={15} /> Sources
-          </button>
-          <button className="library-quiet-action" type="button" onClick={() => void refreshLibrary()} disabled={scanning}>
-            <RefreshCw size={15} className={scanning ? 'is-spinning' : ''} /> Refresh
-          </button>
-        </div>
-      </div>
-
-      {sourceManagerOpen ? (
+      {isSourceManagerOpen ? (
         <section className="library-source-panel" aria-label="Library sources">
           <div className="library-source-panel__heading">
             <div><span className="eyebrow">LOCAL SOURCES</span><h2>Music locations</h2></div>
-            <button className="library-icon-button" type="button" aria-label="Close sources" onClick={() => setSourceManagerOpen(false)}><X size={18} /></button>
+            <button
+              className="library-icon-button"
+              type="button"
+              aria-label="Close sources"
+              onClick={() => {
+                setSourceManagerOpen(false);
+                if (sourcesParam) {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('sources');
+                  setSearchParams(next, { replace: true });
+                }
+              }}
+            ><X size={18} /></button>
           </div>
           <p className="library-source-panel__note">Removing a source only stops future scans. It never deletes your original audio files or imported library entries.</p>
           <div className="library-source-actions">
@@ -442,7 +449,7 @@ export function LibraryPage() {
         <>
           <section className="library-panel">
             <div className="library-panel__topline">
-              <span className="eyebrow">BROWSE / {activeSection.toUpperCase()}</span>
+              <span className="eyebrow">{activeSection.toUpperCase()}</span>
               <span className="library-panel__count">{activeSection === 'songs' ? visibleTracks.length : activeSection === 'albums' ? snapshot?.albums.length ?? 0 : activeSection === 'artists' ? snapshot?.artists.length ?? 0 : activeSection === 'favourites' ? 'SAVED' : '—'}</span>
             </div>
 
@@ -479,7 +486,6 @@ export function LibraryPage() {
       )}
 
       {scanStats.failed > 0 && !scanning ? <div className="library-scan-errors"><AlertCircle size={15} /><div><strong>{scanStats.failed} file errors</strong><details><summary>View details</summary>{scanStats.errors.map((error) => <p key={error}>{error}</p>)}</details></div></div> : null}
-      <p className="library-footnote">Your collection stays on this device. Music files are never uploaded.</p>
     </div>
   );
 }

@@ -74,11 +74,11 @@ describe('LibraryPage', () => {
     renderLibraryPage();
 
     expect(await screen.findByText('Midnight Signal')).toBeInTheDocument();
-    expect(screen.getByText('BROWSE / SONGS')).toBeInTheDocument();
+    expect(screen.getByText('SONGS')).toBeInTheDocument();
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Go to Artists section' }));
-    expect(await screen.findByText('BROWSE / ARTISTS')).toBeInTheDocument();
+    expect(await screen.findByText('ARTISTS')).toBeInTheDocument();
     expect(screen.getByText('North Window')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Go to Songs section' }));

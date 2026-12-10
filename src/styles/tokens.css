@@ -25,8 +25,8 @@
   --shadow-soft: 0 18px 50px rgb(0 0 0 / 18%);
   --shadow-floating: 0 24px 70px rgb(0 0 0 / 28%);
 
-  --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
-  --font-ui: "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  --font-ui: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-ui);
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 
   --space-1: 4px;

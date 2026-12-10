@@ -312,11 +312,12 @@ describe('NowPlayingScreen', () => {
   it('keeps advanced settings out of the main player until requested', () => {
     render(<NowPlayingScreen />);
 
-    expect(screen.getByRole('button', { name: 'More controls' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More playback options' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Speed')).not.toBeInTheDocument();
     expect(screen.queryByRole('slider', { name: 'Volume' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More playback options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'More controls' }));
 
     expect(screen.getByLabelText('Speed')).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Volume' })).toBeInTheDocument();
@@ -396,20 +397,21 @@ describe('NowPlayingScreen', () => {
     });
 
     render(<NowPlayingScreen />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open queue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More playback options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Queue/ }));
 
     expect(screen.getByRole('region', { name: 'Playback queue' })).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Playback queue' })).getByText('NOW PLAYING')).toBeInTheDocument();
     expect(screen.getByText('Last Light')).toBeInTheDocument();
   });
 
-  it('keeps both player views and essential transport controls available at a narrow phone width', () => {
+  it('keeps player views and essential transport controls available at a narrow phone width', () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
     try {
       render(<NowPlayingScreen />);
       expect(screen.getByRole('group', { name: 'Player view' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Open queue' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'More playback options' })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Album' }));
       expect(screen.getByRole('region', { name: 'Album and track list' })).toBeInTheDocument();

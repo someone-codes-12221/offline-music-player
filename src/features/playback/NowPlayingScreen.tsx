@@ -1,7 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type TouchEvent } from 'react';
 import {
-  ArrowDown, AudioLines, Clock3, Heart, ListMusic, Minus, Pause, Play, Repeat,
-  Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
+  ArrowDown, AudioLines, Clock3, FileText, Heart, ListMusic, Minus, MoreVertical, Pause, Play, Repeat,
+  RotateCcw, Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset, Upload,
   Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
@@ -12,9 +12,16 @@ import { usePlayback } from './PlaybackContext';
 import type { LibraryTrack } from '../../types/library';
 import type { RepeatMode, ShuffleMode } from '../../types/music';
 import { DEFAULT_ARTWORK_ACCENT, getArtworkAccent, type ArtworkAccent } from './artworkAccent';
+import { clearCustomTrackLyrics, findActiveLyricIndex, loadTrackLyrics, saveCustomTrackLyrics, type ParsedLyrics } from './lyrics';
 import { normalizePlaybackProgress } from './playbackProgress';
 
-type PlayerView = 'album' | 'playing';
+type PlayerView = 'album' | 'playing' | 'lyrics';
+
+const VIEW_ORDER: Record<PlayerView, number> = {
+  album: 0,
+  playing: 1,
+  lyrics: 2,
+};
 
 const ARTWORK_PROGRESS_MAX = 100;
 
@@ -49,9 +56,42 @@ export function NowPlayingScreen() {
   } = usePlayback();
   const artworkClipId = 'now-playing-artwork-clip-' + useId().replace(/:/g, '');
   const [view, setView] = useState<PlayerView>('playing');
+  const [viewSlideDir, setViewSlideDir] = useState<'left' | 'right' | null>(null);
   const [showQueue, setShowQueue] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [loadedLyrics, setLoadedLyrics] = useState<{ trackId: string; parsed: ParsedLyrics | null }>();
+  const [userScrollingLyrics, setUserScrollingLyrics] = useState(false);
+  const [prevNowPlayingOpen, setPrevNowPlayingOpen] = useState(nowPlayingOpen);
+  const [prevTrackId, setPrevTrackId] = useState(currentTrack?.id);
+  const [dismissY, setDismissY] = useState(0);
+  const [isDismissDragging, setIsDismissDragging] = useState(false);
+  const [artworkDragX, setArtworkDragX] = useState(0);
+  const [isArtworkDragging, setIsArtworkDragging] = useState(false);
+  const [trackSlideDir, setTrackSlideDir] = useState<'next' | 'prev' | null>(null);
+
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const screenRef = useRef<HTMLElement | null>(null);
+  const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
+  const lyricLineRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const lrcInputRef = useRef<HTMLInputElement | null>(null);
+  const userScrollTimerRef = useRef<number | null>(null);
+  const artworkTouchRef = useRef<{
+    x: number;
+    y: number;
+    startedAt: number;
+    lockedAxis: 'x' | 'y' | null;
+    lastDx: number;
+  } | null>(null);
+  const dismissTouchRef = useRef<{
+    x: number;
+    y: number;
+    startedAt: number;
+    lockedAxis: 'y' | 'ignore' | null;
+    lastDy: number;
+  } | null>(null);
   const [customMinutes, setCustomMinutes] = useState('30');
   const [fadeSeconds, setFadeSeconds] = useState('0');
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -66,9 +106,29 @@ export function NowPlayingScreen() {
     ? artworkPalettes[activeArtworkId] ?? DEFAULT_ARTWORK_ACCENT
     : DEFAULT_ARTWORK_ACCENT;
 
+  if (nowPlayingOpen !== prevNowPlayingOpen) {
+    setPrevNowPlayingOpen(nowPlayingOpen);
+    if (!nowPlayingOpen) {
+      setDismissY(0);
+      setIsDismissDragging(false);
+      setArtworkDragX(0);
+      setIsArtworkDragging(false);
+      setViewSlideDir(null);
+      setTrackSlideDir(null);
+    }
+  }
+
+  if (currentTrack?.id !== prevTrackId) {
+    setPrevTrackId(currentTrack?.id);
+    setUserScrollingLyrics(false);
+  }
+
+  const lyrics = currentTrack?.id && loadedLyrics?.trackId === currentTrack.id ? loadedLyrics.parsed : null;
+  const lyricsLoading = Boolean(nowPlayingOpen && currentTrack?.id && loadedLyrics?.trackId !== currentTrack.id);
+
   useLayoutEffect(() => {
     if (nowPlayingOpen && currentTrack) beginPendingArtworkMorph(currentTrack.id);
-  }, [nowPlayingOpen, currentTrack?.id]);
+  }, [nowPlayingOpen, currentTrack]);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,7 +148,7 @@ export function NowPlayingScreen() {
   }, [activeArtworkId]);
 
   useEffect(() => {
-    if (!nowPlayingOpen) return;
+    if (!nowPlayingOpen) return undefined;
     let active = true;
     void loadLibrarySnapshot().then((snapshot) => {
       if (active) setLibraryTracks(snapshot.tracks);
@@ -97,6 +157,24 @@ export function NowPlayingScreen() {
     });
     return () => { active = false; };
   }, [nowPlayingOpen]);
+
+  useEffect(() => {
+    if (!trackSlideDir) return undefined;
+    const timer = window.setTimeout(() => setTrackSlideDir(null), 320);
+    return () => window.clearTimeout(timer);
+  }, [trackSlideDir]);
+
+  useEffect(() => {
+    const trackId = currentTrack?.id;
+    if (!nowPlayingOpen || !trackId) return undefined;
+    let active = true;
+    void loadTrackLyrics(trackId).then((parsed) => {
+      if (active) setLoadedLyrics({ trackId, parsed });
+    }).catch(() => {
+      if (active) setLoadedLyrics({ trackId, parsed: null });
+    });
+    return () => { active = false; };
+  }, [nowPlayingOpen, currentTrack?.id]);
 
   const queueIndex = state.currentTrackId ? state.queueTrackIds.indexOf(state.currentTrackId) : -1;
   const upcomingIds = useMemo(
@@ -130,6 +208,49 @@ export function NowPlayingScreen() {
   const normalizedProgress = normalizePlaybackProgress(timelinePositionMs, timelineDurationMs);
   const progress = normalizedProgress * ARTWORK_PROGRESS_MAX;
 
+  const activeLyricIndex = useMemo(
+    () => (lyrics?.synced ? findActiveLyricIndex(lyrics.lines, timelinePositionMs) : -1),
+    [lyrics, timelinePositionMs],
+  );
+
+  useEffect(() => {
+    if (view !== 'lyrics' || activeLyricIndex < 0 || userScrollingLyrics) return;
+    const container = lyricsScrollRef.current;
+    const row = lyricLineRefs.current[activeLyricIndex];
+    if (!container || !row) return;
+    const targetTop = Math.max(0, row.offsetTop - container.clientHeight * 0.4 + row.offsetHeight / 2);
+    container.scrollTo?.({ top: targetTop, behavior: 'smooth' });
+  }, [view, activeLyricIndex, userScrollingLyrics]);
+
+  useEffect(() => () => {
+    if (userScrollTimerRef.current !== null) {
+      window.clearTimeout(userScrollTimerRef.current);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showMenu) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setShowMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowMenu(false);
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showMenu]);
+
+  useEffect(() => {
+    if (!showQueue && !showAdvanced) return;
+    panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }, [showQueue, showAdvanced, showSleep]);
+
   if (!nowPlayingOpen || !currentTrack) return null;
 
   const style = {
@@ -160,40 +281,254 @@ export function NowPlayingScreen() {
       ? 'Ends in ' + formatTime(state.sleepTimerRemainingMs)
       : 'Sleep timer';
 
-  const toggleAdvanced = () => {
+  const switchView = (nextView: PlayerView) => {
+    if (nextView !== view) {
+      setViewSlideDir(VIEW_ORDER[nextView] > VIEW_ORDER[view] ? 'right' : 'left');
+      setView(nextView);
+    }
+    setShowMenu(false);
+    setShowAdvanced(false);
     setShowQueue(false);
+  };
+
+  const skipTrack = (direction: 'next' | 'prev') => {
+    setTrackSlideDir(direction);
+    if (direction === 'next') void service.skipToNext();
+    else void service.skipToPrevious();
+  };
+
+  const dismissNowPlaying = () => {
+    setShowMenu(false);
+    closeNowPlayingWithMorph(currentTrack.id, () => {
+      setDismissY(0);
+      setIsDismissDragging(false);
+      closeNowPlaying();
+    });
+  };
+
+  const handleLrcUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const saved = saveCustomTrackLyrics(currentTrack.id, text);
+    if (saved) setLoadedLyrics({ trackId: currentTrack.id, parsed: saved });
+  };
+
+  const pauseLyricsAutoScroll = () => {
+    setUserScrollingLyrics(true);
+    if (userScrollTimerRef.current !== null) {
+      window.clearTimeout(userScrollTimerRef.current);
+    }
+    userScrollTimerRef.current = window.setTimeout(() => {
+      userScrollTimerRef.current = null;
+      setUserScrollingLyrics(false);
+    }, 3400);
+  };
+
+  const handleArtworkTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    artworkTouchRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      startedAt: performance.now(),
+      lockedAxis: null,
+      lastDx: 0,
+    };
+  };
+
+  const handleArtworkTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+    const swipe = artworkTouchRef.current;
+    const touch = event.touches[0];
+    if (!swipe || !touch) return;
+    const dx = touch.clientX - swipe.x;
+    const dy = touch.clientY - swipe.y;
+    if (!swipe.lockedAxis) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+        swipe.lockedAxis = 'x';
+        setIsArtworkDragging(true);
+      } else {
+        swipe.lockedAxis = 'y';
+        return;
+      }
+    }
+    if (swipe.lockedAxis !== 'x') return;
+    event.stopPropagation();
+    swipe.lastDx = dx;
+    setArtworkDragX(Math.max(-150, Math.min(150, dx * 0.8)));
+  };
+
+  const handleArtworkTouchEnd = () => {
+    const swipe = artworkTouchRef.current;
+    artworkTouchRef.current = null;
+    if (!swipe || swipe.lockedAxis !== 'x') {
+      setIsArtworkDragging(false);
+      setArtworkDragX(0);
+      return;
+    }
+
+    const dx = swipe.lastDx;
+    const elapsedMs = Math.max(1, performance.now() - swipe.startedAt);
+    const velocity = Math.abs(dx) / elapsedMs;
+    const shouldSkip = Math.abs(dx) >= 54 || (Math.abs(dx) >= 26 && velocity > 0.35);
+
+    setIsArtworkDragging(false);
+    setArtworkDragX(0);
+
+    if (shouldSkip) {
+      skipTrack(dx < 0 ? 'next' : 'prev');
+    }
+  };
+
+  const handleScreenTouchStart = (event: TouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, select, textarea, .np-lyrics-scroll, .playback-queue-list, [draggable="true"]')) {
+      dismissTouchRef.current = null;
+      return;
+    }
+    const screen = screenRef.current;
+    if (!screen || screen.scrollTop > 2) {
+      dismissTouchRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch) return;
+    dismissTouchRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      startedAt: performance.now(),
+      lockedAxis: null,
+      lastDy: 0,
+    };
+  };
+
+  const handleScreenTouchMove = (event: TouchEvent<HTMLElement>) => {
+    const swipe = dismissTouchRef.current;
+    const touch = event.touches[0];
+    if (!swipe || !touch || isArtworkDragging) return;
+    const dx = touch.clientX - swipe.x;
+    const dy = touch.clientY - swipe.y;
+    if (!swipe.lockedAxis) {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      if (dy > 0 && dy > Math.abs(dx) * 1.3 && (screenRef.current?.scrollTop ?? 0) <= 2) {
+        swipe.lockedAxis = 'y';
+        setIsDismissDragging(true);
+      } else {
+        swipe.lockedAxis = 'ignore';
+        return;
+      }
+    }
+    if (swipe.lockedAxis !== 'y') return;
+    const clampedDy = Math.max(0, Math.min(260, dy * 0.85));
+    swipe.lastDy = dy;
+    setDismissY(clampedDy);
+  };
+
+  const handleScreenTouchEnd = () => {
+    const swipe = dismissTouchRef.current;
+    dismissTouchRef.current = null;
+    if (!swipe || swipe.lockedAxis !== 'y') {
+      setIsDismissDragging(false);
+      setDismissY(0);
+      return;
+    }
+
+    const dy = swipe.lastDy;
+    const elapsedMs = Math.max(1, performance.now() - swipe.startedAt);
+    const velocity = Math.abs(dy) / elapsedMs;
+    const shouldDismiss = dy >= 92 || (dy >= 38 && velocity > 0.42);
+
+    setIsDismissDragging(false);
+    if (shouldDismiss) {
+      dismissNowPlaying();
+    } else {
+      setDismissY(0);
+    }
+  };
+
+  const overlayStyle: CSSProperties | undefined = isDismissDragging || dismissY > 0
+    ? { background: `rgb(3 5 5 / ${Math.max(0.24, 0.88 - dismissY / 360).toFixed(3)})` }
+    : undefined;
+  const screenDragStyle: CSSProperties = isDismissDragging || dismissY > 0
+    ? {
+        ...style,
+        transform: `translate3d(0, ${dismissY}px, 0) scale(${Math.max(0.94, 1 - dismissY / 2400).toFixed(4)})`,
+      }
+    : style;
+
+  const toggleAdvanced = () => {
+    setShowMenu(false);
+    setShowQueue(false);
+    setShowSleep(false);
     setShowAdvanced((value) => !value);
   };
+  const toggleSleep = () => {
+    setShowMenu(false);
+    setShowQueue(false);
+    if (showAdvanced && showSleep) {
+      setShowSleep(false);
+      setShowAdvanced(false);
+    } else {
+      setShowAdvanced(true);
+      setShowSleep(true);
+    }
+  };
   const toggleQueue = () => {
+    setShowMenu(false);
     setShowAdvanced(false);
     setShowSleep(false);
     setShowQueue((value) => !value);
   };
   const playAlbumTrack = (track: LibraryTrack) => {
+    setShowMenu(false);
     setShowQueue(false);
     setShowAdvanced(false);
     void service.playContext(albumTracks, track.id);
   };
 
   return (
-    <div className="now-playing-overlay" role="presentation">
-      <section className="now-playing-screen" style={style} role="dialog" aria-modal="true" aria-label="Now playing">
+    <div className="now-playing-overlay" style={overlayStyle} role="presentation">
+      <section
+        ref={screenRef}
+        className={'now-playing-screen' + (isDismissDragging ? ' is-dismiss-dragging' : '')}
+        style={screenDragStyle}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Now playing"
+        onTouchStart={handleScreenTouchStart}
+        onTouchMove={handleScreenTouchMove}
+        onTouchEnd={handleScreenTouchEnd}
+        onTouchCancel={handleScreenTouchEnd}
+      >
+        <input
+          ref={lrcInputRef}
+          className="np-hidden-file-input"
+          type="file"
+          accept=".lrc,.txt,text/plain"
+          aria-label="Load lyrics file"
+          onChange={(event) => void handleLrcUpload(event)}
+        />
         <div className="now-playing-screen__glow" aria-hidden="true" />
         <header className="now-playing-header">
           <button
             type="button"
             className="playback-icon-button"
-            onClick={() => closeNowPlayingWithMorph(currentTrack.id, closeNowPlaying)}
+            onClick={dismissNowPlaying}
             aria-label="Close now playing"
           >
             <ArrowDown size={21} />
           </button>
-          <div className="np-view-switch" role="group" aria-label="Player view">
+          <div className="np-view-switch" data-view={view} role="group" aria-label="Player view">
+            <span className="np-view-switch__indicator" aria-hidden="true" />
             <button
               type="button"
               aria-pressed={view === 'album'}
               className={view === 'album' ? 'is-active' : ''}
-              onClick={() => { setView('album'); setShowAdvanced(false); setShowQueue(false); }}
+              onClick={() => switchView('album')}
             >
               Album
             </button>
@@ -201,28 +536,92 @@ export function NowPlayingScreen() {
               type="button"
               aria-pressed={view === 'playing'}
               className={view === 'playing' ? 'is-active' : ''}
-              onClick={() => { setView('playing'); setShowAdvanced(false); setShowQueue(false); }}
+              onClick={() => switchView('playing')}
             >
               Playing
             </button>
+            <button
+              type="button"
+              aria-pressed={view === 'lyrics'}
+              className={view === 'lyrics' ? 'is-active' : ''}
+              onClick={() => switchView('lyrics')}
+            >
+              Lyrics
+            </button>
           </div>
-          <button
-            type="button"
-            className="now-playing-header__queue"
-            onClick={toggleQueue}
-            aria-label={showQueue ? 'Close queue' : 'Open queue'}
-            aria-expanded={showQueue}
-            aria-controls="now-playing-queue"
-          >
-            <ListMusic size={19} />
-            <span>Queue</span>
-            <small>{upcoming.length}</small>
-          </button>
+          <div className="now-playing-header__menu-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className={
+                'playback-icon-button now-playing-header__menu-button' +
+                (showMenu || showQueue || showAdvanced || state.sleepTimerMode !== 'off' ? ' is-active' : '')
+              }
+              onClick={() => setShowMenu((value) => !value)}
+              aria-label="More playback options"
+              aria-haspopup="menu"
+              aria-expanded={showMenu}
+            >
+              <MoreVertical size={20} />
+              {upcoming.length > 0 || state.sleepTimerMode !== 'off' ? <span className="now-playing-header__menu-dot" aria-hidden="true" /> : null}
+            </button>
+            {showMenu ? (
+              <div className="now-playing-menu" role="menu" aria-label="Playback options">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={showQueue ? 'is-active' : ''}
+                  onClick={toggleQueue}
+                >
+                  <ListMusic size={16} />
+                  <span>Queue</span>
+                  <small>{upcoming.length}</small>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={showAdvanced && !showSleep ? 'is-active' : ''}
+                  onClick={toggleAdvanced}
+                >
+                  <SlidersHorizontal size={16} />
+                  <span>More controls</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={(showAdvanced && showSleep) || state.sleepTimerMode !== 'off' ? 'is-active' : ''}
+                  onClick={toggleSleep}
+                >
+                  <Clock3 size={16} />
+                  <span>{state.sleepTimerMode !== 'off' ? timerLabel : 'Sleep timer'}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         </header>
 
-        <div className={'now-playing-content' + (view === 'album' ? ' now-playing-content--album' : ' now-playing-content--playing')}>
+        <div
+          className={
+            'now-playing-content' +
+            (view === 'album'
+              ? ' now-playing-content--album'
+              : view === 'lyrics'
+                ? ' now-playing-content--lyrics'
+                : ' now-playing-content--playing')
+          }
+        >
           {state.error ? <div className="playback-error" role="alert">{state.error}</div> : null}
 
+          <div
+            key={view}
+            className={
+              'np-view-stage' +
+              (viewSlideDir === 'right'
+                ? ' np-view-stage--from-right'
+                : viewSlideDir === 'left'
+                  ? ' np-view-stage--from-left'
+                  : '')
+            }
+          >
           {view === 'album' ? (
             <section className="np-album-view" aria-label="Album and track list">
               <div className="np-album-hero">
@@ -280,7 +679,7 @@ export function NowPlayingScreen() {
                   <Shuffle size={18} />
                   <small>{state.shuffleMode === 'smart' ? 'SMART' : state.shuffleMode === 'normal' ? 'ON' : 'OFF'}</small>
                 </button>
-                <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => void service.skipToPrevious()}>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => skipTrack('prev')}>
                   <SkipBack size={22} fill="currentColor" />
                 </button>
                 <button
@@ -291,7 +690,7 @@ export function NowPlayingScreen() {
                 >
                   {state.status === 'playing' ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}
                 </button>
-                <button type="button" className="playback-icon-button playback-skip" aria-label="Next track" onClick={() => void service.skipToNext()}>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Next track" onClick={() => skipTrack('next')}>
                   <SkipForward size={22} fill="currentColor" />
                 </button>
                 <button
@@ -308,14 +707,160 @@ export function NowPlayingScreen() {
                 <button type="button" onClick={() => void toggleFavourite()} className={favourite ? 'is-active' : ''}>
                   <Heart size={16} fill={favourite ? 'currentColor' : 'none'} /> {favourite ? 'Saved album track' : 'Favourite current track'}
                 </button>
-                <button type="button" onClick={toggleAdvanced} aria-expanded={showAdvanced}>
-                  <SlidersHorizontal size={15} /> More controls
+              </div>
+            </section>
+          ) : view === 'lyrics' ? (
+            <section className="np-lyrics-view" aria-label="Track lyrics">
+              <div className="np-lyrics-header">
+                <Artwork artworkId={currentTrack.artworkId} alt="" className="np-lyrics-header__art" />
+                <div className="np-lyrics-header__copy">
+                  <strong>{currentTrack.title}</strong>
+                  <span>{currentTrack.artist || 'Unknown Artist'}</span>
+                </div>
+                <div className="np-lyrics-header__actions">
+                  {lyrics?.source === 'custom' ? (
+                    <button
+                      type="button"
+                      className="np-lyrics-pill"
+                      onClick={() => {
+                        clearCustomTrackLyrics(currentTrack.id);
+                        setLoadedLyrics(undefined);
+                        void loadTrackLyrics(currentTrack.id).then((parsed) => {
+                          setLoadedLyrics({ trackId: currentTrack.id, parsed });
+                        });
+                      }}
+                      title="Remove custom .lrc file"
+                    >
+                      <X size={13} /> Clear
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="np-lyrics-pill"
+                    onClick={() => lrcInputRef.current?.click()}
+                  >
+                    <Upload size={13} /> {lyrics ? 'Replace .lrc' : 'Load .lrc'}
+                  </button>
+                </div>
+              </div>
+
+              {userScrollingLyrics && lyrics?.synced && activeLyricIndex >= 0 ? (
+                <button
+                  type="button"
+                  className="np-lyrics-sync-pill"
+                  onClick={() => setUserScrollingLyrics(false)}
+                >
+                  <RotateCcw size={12} /> Sync to playback
                 </button>
+              ) : null}
+
+              <div
+                ref={lyricsScrollRef}
+                className="np-lyrics-scroll"
+                onWheel={pauseLyricsAutoScroll}
+                onTouchMove={pauseLyricsAutoScroll}
+              >
+                {lyricsLoading ? (
+                  <div className="np-lyrics-empty">
+                    <FileText size={24} strokeWidth={1.5} />
+                    <p>Checking for lyrics…</p>
+                  </div>
+                ) : lyrics?.lines.length ? (
+                  <div className={'np-lyrics-lines' + (lyrics.synced ? ' is-synced' : '')}>
+                    {lyrics.lines.map((line, index) => {
+                      const isActive = index === activeLyricIndex;
+                      const isPast = lyrics.synced && activeLyricIndex > index;
+                      if (lyrics.synced && typeof line.timeMs === 'number') {
+                        const lineTimeMs = line.timeMs;
+                        return (
+                          <button
+                            key={index + '-' + lineTimeMs}
+                            ref={(el) => { lyricLineRefs.current[index] = el; }}
+                            type="button"
+                            className={'np-lyric-line' + (isActive ? ' is-active' : isPast ? ' is-past' : '')}
+                            onClick={() => {
+                              setUserScrollingLyrics(false);
+                              void service.seek(lineTimeMs);
+                            }}
+                          >
+                            {line.text}
+                          </button>
+                        );
+                      }
+                      return (
+                        <p key={index} className="np-lyric-line np-lyric-line--plain">
+                          {line.text}
+                        </p>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="np-lyrics-empty">
+                    <FileText size={28} strokeWidth={1.4} />
+                    <h3>No lyrics found</h3>
+                    <p>This track doesn’t have embedded or sibling `.lrc` lyrics yet. Load a local `.lrc` file anytime.</p>
+                    <button type="button" className="np-lyrics-upload-btn" onClick={() => lrcInputRef.current?.click()}>
+                      <Upload size={15} /> Choose .lrc or .txt file
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="np-lyrics-controls" aria-label="Compact playback controls">
+                <div className="np-playing-timeline">
+                  <input
+                    type="range"
+                    min="0"
+                    max={Math.max(timelineDurationMs, 1)}
+                    step="250"
+                    value={timelinePositionMs}
+                    aria-label="Track position"
+                    disabled={timelineDurationMs <= 0 || state.status === 'loading'}
+                    onChange={(event) => void service.seek(Number(event.target.value))}
+                  />
+                  <div><span>{formatPlaybackTime(timelinePositionMs, timelineDurationMs)}</span><span>{formatPlaybackTime(timelineDurationMs, timelineDurationMs)}</span></div>
+                </div>
+                <div className="np-lyrics-controls__buttons">
+                  <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => skipTrack('prev')}>
+                    <SkipBack size={22} fill="currentColor" />
+                  </button>
+                  <button
+                    type="button"
+                    className="playback-main-control np-album-controls__play"
+                    data-playing={state.status === 'playing' ? 'true' : 'false'}
+                    aria-label={state.status === 'playing' ? 'Pause' : 'Play'}
+                    onClick={() => void (state.status === 'playing' ? service.pause() : service.play())}
+                  >
+                    <span key={state.status === 'playing' ? 'pause' : 'play'} className="playback-main-control__icon">
+                      {state.status === 'playing' ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}
+                    </span>
+                  </button>
+                  <button type="button" className="playback-icon-button playback-skip" aria-label="Next track" onClick={() => skipTrack('next')}>
+                    <SkipForward size={22} fill="currentColor" />
+                  </button>
+                </div>
               </div>
             </section>
           ) : (
-            <section className="np-playing-view" aria-label="Expanded now playing">
-              <div className="np-playing-artwork-wrap">
+            <section
+              className={'np-playing-view' + (trackSlideDir ? ' np-playing-view--slide-' + trackSlideDir : '')}
+              aria-label="Expanded now playing"
+            >
+              <div
+                className={'np-playing-artwork-wrap' + (isArtworkDragging ? ' is-dragging' : '')}
+                style={
+                  isArtworkDragging || artworkDragX !== 0
+                    ? {
+                        transform: `translate3d(${artworkDragX}px, 0, 0) rotate(${(artworkDragX * 0.032).toFixed(2)}deg)`,
+                        opacity: Math.max(0.55, 1 - Math.abs(artworkDragX) / 240),
+                      }
+                    : undefined
+                }
+                onTouchStart={handleArtworkTouchStart}
+                onTouchMove={handleArtworkTouchMove}
+                onTouchEnd={handleArtworkTouchEnd}
+                onTouchCancel={handleArtworkTouchEnd}
+              >
                 <Artwork
                   artworkId={currentTrack.artworkId}
                   alt={currentTrack.title + ' album artwork'}
@@ -354,7 +899,14 @@ export function NowPlayingScreen() {
                 <div className="np-playing-track__copy">
                   <h1 title={currentTrack.title}>{currentTrack.title}</h1>
                   <p>{currentTrack.artist || 'Unknown Artist'}</p>
-                  <span>{albumName}</span>
+                  <button
+                    type="button"
+                    className="np-playing-track__album"
+                    onClick={() => switchView('album')}
+                    title={'View album ' + albumName}
+                  >
+                    {albumName}
+                  </button>
                 </div>
                 <button
                   type="button"
@@ -384,67 +936,52 @@ export function NowPlayingScreen() {
               <div className="np-playing-controls">
                 <button
                   type="button"
-                  className={'playback-mode-button' + (state.shuffleMode !== 'off' ? ' is-active' : '')}
+                  className={'playback-mode-button playback-mode-button--shuffle' + (state.shuffleMode !== 'off' ? ' is-active' : '')}
                   aria-label={'Shuffle ' + state.shuffleMode}
                   title={'Shuffle ' + state.shuffleMode}
                   onClick={() => void service.setShuffleMode(cycleShuffle(state.shuffleMode))}
                 >
-                  <Shuffle size={19} />
+                  <span key={state.shuffleMode} className="playback-mode-button__icon">
+                    <Shuffle size={19} />
+                  </span>
                   <small>{state.shuffleMode === 'smart' ? 'SMART' : state.shuffleMode === 'normal' ? 'ON' : 'OFF'}</small>
                 </button>
-                <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => void service.skipToPrevious()}>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => skipTrack('prev')}>
                   <SkipBack size={24} fill="currentColor" />
                 </button>
                 <button
                   type="button"
                   className="playback-main-control"
+                  data-playing={state.status === 'playing' ? 'true' : 'false'}
                   aria-label={state.status === 'playing' ? 'Pause' : 'Play'}
                   onClick={() => void (state.status === 'playing' ? service.pause() : service.play())}
                 >
-                  {state.status === 'playing' ? <Pause size={25} fill="currentColor" /> : <Play size={25} fill="currentColor" />}
+                  <span key={state.status === 'playing' ? 'pause' : 'play'} className="playback-main-control__icon">
+                    {state.status === 'playing' ? <Pause size={25} fill="currentColor" /> : <Play size={25} fill="currentColor" />}
+                  </span>
                 </button>
-                <button type="button" className="playback-icon-button playback-skip" aria-label="Next track" onClick={() => void service.skipToNext()}>
+                <button type="button" className="playback-icon-button playback-skip" aria-label="Next track" onClick={() => skipTrack('next')}>
                   <SkipForward size={24} fill="currentColor" />
                 </button>
                 <button
                   type="button"
-                  className={'playback-mode-button' + (state.repeatMode !== 'off' ? ' is-active' : '')}
+                  className={'playback-mode-button playback-mode-button--repeat' + (state.repeatMode !== 'off' ? ' is-active' : '')}
                   aria-label={'Repeat ' + state.repeatMode}
                   title={'Repeat ' + state.repeatMode}
                   onClick={() => service.setRepeatMode(cycleRepeat(state.repeatMode))}
                 >
-                  <Repeat size={19} />
+                  <span key={state.repeatMode} className="playback-mode-button__icon">
+                    <Repeat size={19} />
+                  </span>
                   <small>{state.repeatMode === 'one' ? '1' : state.repeatMode === 'all' ? 'ALL' : 'OFF'}</small>
-                </button>
-              </div>
-
-              <div className="now-playing-utility-actions">
-                <button
-                  type="button"
-                  className={showAdvanced ? 'is-active' : ''}
-                  onClick={toggleAdvanced}
-                  aria-expanded={showAdvanced}
-                  aria-controls="now-playing-advanced"
-                >
-                  <SlidersHorizontal size={16} />
-                  <span>More controls</span>
-                  {state.sleepTimerMode !== 'off' ? <small>{timerLabel}</small> : null}
-                </button>
-                <button
-                  type="button"
-                  className="np-favourite-inline"
-                  onClick={() => void toggleFavourite()}
-                  aria-label={favourite ? 'Remove from favourites' : 'Add to favourites'}
-                >
-                  <Heart size={16} fill={favourite ? 'currentColor' : 'none'} />
-                  <span>{favourite ? 'Saved' : 'Favourite'}</span>
                 </button>
               </div>
             </section>
           )}
+          </div>
 
           {showAdvanced ? (
-            <section className="playback-secondary-panel" id="now-playing-advanced" aria-label="More playback controls">
+            <section ref={panelRef} className="playback-secondary-panel" id="now-playing-advanced" aria-label="More playback controls">
               <div className="playback-secondary-panel__heading">
                 <strong>Playback settings</strong>
                 <button type="button" aria-label="Close playback settings" onClick={() => setShowAdvanced(false)}>
@@ -550,10 +1087,15 @@ export function NowPlayingScreen() {
           ) : null}
 
           {showQueue ? (
-            <section className="playback-queue-panel" id="now-playing-queue" aria-label="Playback queue">
+            <section ref={panelRef} className="playback-queue-panel" id="now-playing-queue" aria-label="Playback queue">
               <div className="playback-queue-panel__heading">
-                <div><span className="eyebrow">UP NEXT</span><strong>Queue</strong></div>
-                <button type="button" onClick={() => service.clearUpcoming()} disabled={!upcoming.length}>Clear</button>
+                <div className="playback-queue-panel__title"><span className="eyebrow">UP NEXT</span><strong>Queue</strong></div>
+                <div className="playback-queue-panel__actions">
+                  <button type="button" onClick={() => service.clearUpcoming()} disabled={!upcoming.length}>Clear</button>
+                  <button type="button" className="playback-queue-panel__close" aria-label="Close queue" onClick={() => setShowQueue(false)}>
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
               <div className="playback-queue-current">
                 <Artwork artworkId={currentTrack.artworkId} alt="" className="playback-queue-item__art" />

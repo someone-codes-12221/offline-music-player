@@ -32,7 +32,7 @@ export function Artwork({ artworkId, alt, className = '' }: ArtworkProps) {
 
   return (
     <span className={'library-artwork ' + className} aria-label={alt} role="img">
-      {url ? <img src={url} alt="" loading="lazy" decoding="async" /> : <AudioLines size={20} strokeWidth={1.4} aria-hidden="true" />}
+      {url ? <img src={url} alt="" decoding="sync" /> : <AudioLines size={20} strokeWidth={1.4} aria-hidden="true" />}
     </span>
   );
 }

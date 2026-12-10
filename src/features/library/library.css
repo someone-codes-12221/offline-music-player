@@ -365,3 +365,20 @@
 .library-panel__topline > * {
   min-width: 0;
 }
+
+
+.library-panel__topline {
+  align-items: baseline;
+  margin-bottom: 14px;
+}
+.library-panel__topline .eyebrow {
+  color: var(--color-text-primary);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  line-height: 1.2;
+}
+.library-panel__count {
+  font-size: 11px;
+}

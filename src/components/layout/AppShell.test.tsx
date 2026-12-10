@@ -49,7 +49,7 @@ function renderAppShell(currentTrack: LibraryTrack | null) {
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('AppShell mini-player dock', () => {
-  it('keeps the mini-player separate from navigation flow across destinations', () => {
+  it('keeps the mini-player separate from navigation flow across destinations', async () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
     try {
@@ -64,19 +64,19 @@ describe('AppShell mini-player dock', () => {
       expect(screen.getByRole('complementary', { name: 'Now playing' })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Songs' }));
-      expect(screen.getByText('Library page')).toBeInTheDocument();
+      expect(await screen.findByText('Library page')).toBeInTheDocument();
       expect(container.querySelector('.mini-player-dock')).toBe(dock);
       expect(container.querySelector('.bottom-navigation')).toBe(navigation);
 
       fireEvent.click(screen.getByRole('link', { name: 'Search' }));
-      expect(screen.getByText('Search page')).toBeInTheDocument();
+      expect(await screen.findByText('Search page')).toBeInTheDocument();
       expect(container.querySelector('.mini-player-dock')).toBe(dock);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }
   });
 
-  it('opens Listening Insights from the existing navigation panel, not the bottom navigation', () => {
+  it('opens Listening Insights from the existing navigation panel, not the bottom navigation', async () => {
     const { container } = renderAppShell(null);
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
 
@@ -86,7 +86,7 @@ describe('AppShell mini-player dock', () => {
     expect(container.querySelector('.bottom-navigation')?.textContent).not.toContain('Listening Insights');
 
     fireEvent.click(insightsLink);
-    expect(screen.getByText('Insights page')).toBeInTheDocument();
+    expect(await screen.findByText('Insights page')).toBeInTheDocument();
   });
 
   it('removes the dock and reserved page space when no track is playing', () => {
