@@ -5,7 +5,7 @@ import {
   Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
-import { beginPendingArtworkMorph, closeNowPlayingWithMorph } from './artworkMorph';
+import { beginPendingArtworkMorph, closeNowPlayingWithMorph, SWIPE_MORPH_CURVE, type MorphCurve } from './artworkMorph';
 import { ArtworkProgressCanvas } from './ArtworkProgressCanvas';
 import { loadLibrarySnapshot, setTrackFavourite } from '../../services/library/database';
 import { usePlayback } from './PlaybackContext';
@@ -89,6 +89,9 @@ export function NowPlayingScreen() {
     x: number;
     y: number;
     startedAt: number;
+    lastY: number;
+    lastTime: number;
+    velocityY: number;
     lockedAxis: 'y' | 'ignore' | null;
     lastDy: number;
   } | null>(null);
@@ -297,7 +300,7 @@ export function NowPlayingScreen() {
     else void service.skipToPrevious(forcePrevious);
   };
 
-  const dismissNowPlaying = (durationMs?: number) => {
+  const dismissNowPlaying = (morphOptions?: { durationMs?: number; curve?: MorphCurve }) => {
     setShowMenu(false);
     closeNowPlayingWithMorph(
       currentTrack.id,
@@ -306,7 +309,7 @@ export function NowPlayingScreen() {
         setIsDismissDragging(false);
         closeNowPlaying();
       },
-      durationMs ? { durationMs } : undefined,
+      morphOptions,
     );
   };
 
@@ -401,10 +404,14 @@ export function NowPlayingScreen() {
     }
     const touch = event.touches[0];
     if (!touch) return;
+    const now = performance.now();
     dismissTouchRef.current = {
       x: touch.clientX,
       y: touch.clientY,
-      startedAt: performance.now(),
+      startedAt: now,
+      lastY: touch.clientY,
+      lastTime: now,
+      velocityY: 0,
       lockedAxis: null,
       lastDy: 0,
     };
@@ -416,6 +423,15 @@ export function NowPlayingScreen() {
     if (!swipe || !touch || isArtworkDragging) return;
     const dx = touch.clientX - swipe.x;
     const dy = touch.clientY - swipe.y;
+    const now = performance.now();
+    const dt = now - swipe.lastTime;
+    if (dt > 0) {
+      const instantVy = (touch.clientY - swipe.lastY) / dt;
+      swipe.velocityY = swipe.velocityY * 0.35 + instantVy * 0.65;
+      swipe.lastY = touch.clientY;
+      swipe.lastTime = now;
+    }
+
     if (!swipe.lockedAxis) {
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
       if (dy > 0 && dy > Math.abs(dx) * 1.3 && (screenRef.current?.scrollTop ?? 0) <= 2) {
@@ -427,7 +443,7 @@ export function NowPlayingScreen() {
       }
     }
     if (swipe.lockedAxis !== 'y') return;
-    const clampedDy = Math.max(0, Math.min(260, dy * 0.85));
+    const clampedDy = Math.max(0, Math.min(420, dy * 0.92));
     swipe.lastDy = dy;
     setDismissY(clampedDy);
   };
@@ -443,13 +459,19 @@ export function NowPlayingScreen() {
 
     const dy = swipe.lastDy;
     const elapsedMs = Math.max(1, performance.now() - swipe.startedAt);
-    const velocity = Math.abs(dy) / elapsedMs;
-    const shouldDismiss = dy >= 92 || (dy >= 38 && velocity > 0.42);
+    const overallVy = Math.max(0, dy / elapsedMs);
+    const releaseVelocity = Math.max(0, Math.max(swipe.velocityY, overallVy * 0.9));
+    const shouldDismiss = dy >= 88 || (dy >= 34 && releaseVelocity > 0.42);
 
-    setIsDismissDragging(false);
     if (shouldDismiss) {
-      dismissNowPlaying(340);
+      const viewportHeight = typeof window !== 'undefined' ? (window.innerHeight || 800) : 800;
+      const currentOffset = Math.max(0, Math.min(420, dy * 0.92));
+      const remainingDistance = Math.max(200, viewportHeight * 0.72 - currentOffset);
+      const speedPxPerMs = Math.max(0.42, Math.min(1.85, releaseVelocity * 1.15));
+      const matchedDurationMs = Math.round(Math.max(250, Math.min(680, remainingDistance / speedPxPerMs)));
+      dismissNowPlaying({ durationMs: matchedDurationMs, curve: SWIPE_MORPH_CURVE });
     } else {
+      setIsDismissDragging(false);
       setDismissY(0);
     }
   };

@@ -114,12 +114,34 @@ interface ActiveTransition {
   onClose?: () => void;
 }
 
+export interface MorphCurve {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+
 const MORPH_DURATION = 760;
 const MORPH_EASING_X1 = 0.36;
 const MORPH_EASING_Y1 = 0.08;
 const MORPH_EASING_X2 = 0.2;
 const MORPH_EASING_Y2 = 1;
-const MORPH_EASING = `cubic-bezier(${MORPH_EASING_X1}, ${MORPH_EASING_Y1}, ${MORPH_EASING_X2}, ${MORPH_EASING_Y2})`;
+const DEFAULT_MORPH_CURVE: MorphCurve = {
+  x1: MORPH_EASING_X1,
+  y1: MORPH_EASING_Y1,
+  x2: MORPH_EASING_X2,
+  y2: MORPH_EASING_Y2,
+};
+export const SWIPE_MORPH_CURVE: MorphCurve = {
+  x1: 0.16,
+  y1: 1,
+  x2: 0.3,
+  y2: 1,
+};
+
+function formatCurve(curve: MorphCurve): string {
+  return `cubic-bezier(${curve.x1}, ${curve.y1}, ${curve.x2}, ${curve.y2})`;
+}
 const PATH_NUMBER_PATTERN = /[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/gi;
 const PATH_TOKEN_PATTERN = /([a-zA-Z])|([-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?)/g;
 const SUPPORTING_UI_SELECTOR = [
@@ -545,7 +567,7 @@ function bezierCoordinate(progress: number, firstControl: number, secondControl:
 }
 
 /** Mirrors the cubic-bezier timing used by the FLIP and image animations. */
-function easedMorphProgress(progress: number): number {
+function easedMorphProgress(progress: number, curve: MorphCurve = DEFAULT_MORPH_CURVE): number {
   const amount = Math.min(1, Math.max(0, progress));
   if (amount === 0 || amount === 1) return amount;
 
@@ -553,11 +575,11 @@ function easedMorphProgress(progress: number): number {
   let upper = 1;
   for (let iteration = 0; iteration < 18; iteration += 1) {
     const middle = (lower + upper) / 2;
-    if (bezierCoordinate(middle, MORPH_EASING_X1, MORPH_EASING_X2) < amount) lower = middle;
+    if (bezierCoordinate(middle, curve.x1, curve.x2) < amount) lower = middle;
     else upper = middle;
   }
   const parameter = (lower + upper) / 2;
-  return bezierCoordinate(parameter, MORPH_EASING_Y1, MORPH_EASING_Y2);
+  return bezierCoordinate(parameter, curve.y1, curve.y2);
 }
 
 function applyMorphShapeFrame(
@@ -582,6 +604,7 @@ function animateClipPath(
   fromRect: ArtworkRect,
   toRect: ArtworkRect,
   durationMs: number,
+  curve: MorphCurve,
 ): void {
   const startedAt = window.performance.now();
 
@@ -593,7 +616,7 @@ function animateClipPath(
       ? rawTime
       : Math.max(0, timestamp - startedAt);
     const linearProgress = Math.min(1, Math.max(0, animationTime / durationMs));
-    const easedProgress = easedMorphProgress(linearProgress);
+    const easedProgress = easedMorphProgress(linearProgress, curve);
     const nextNormalizedPath = interpolateClipPathData(startPath, endPath, easedProgress);
     const currentWidth = fromRect.width + (toRect.width - fromRect.width) * easedProgress;
     const currentHeight = fromRect.height + (toRect.height - fromRect.height) * easedProgress;
@@ -635,7 +658,14 @@ function clipPathFor(target: ArtworkTarget): string {
   return normalizedRoundedSquarePath(target.rect.width, target.rect.height, radius.x, radius.y);
 }
 
-function animateSupportingUi(screen: HTMLElement, direction: 'open' | 'close', animations: Animation[], durationMs: number): void {
+function animateSupportingUi(
+  screen: HTMLElement,
+  direction: 'open' | 'close',
+  animations: Animation[],
+  durationMs: number,
+  easing: string,
+  momentumClose: boolean,
+): void {
   const elements = Array.from(screen.querySelectorAll<HTMLElement>(SUPPORTING_UI_SELECTOR));
   const scale = durationMs / MORPH_DURATION;
   elements.forEach((element) => {
@@ -645,9 +675,11 @@ function animateSupportingUi(screen: HTMLElement, direction: 'open' | 'close', a
       : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0, transform: 'translateY(7px)' }];
     try {
       animations.push(element.animate(frames, {
-        duration: Math.round((direction === 'open' ? 520 : 420) * scale),
+        duration: momentumClose
+          ? Math.max(140, Math.round(durationMs * 0.55))
+          : Math.round((direction === 'open' ? 520 : 420) * scale),
         delay: direction === 'open' ? Math.round(110 * scale) : 0,
-        easing: direction === 'open' ? MORPH_EASING : 'cubic-bezier(0.4, 0, 1, 1)',
+        easing: direction === 'open' ? easing : momentumClose ? easing : 'cubic-bezier(0.4, 0, 1, 1)',
         fill: 'both',
       }));
     } catch {
@@ -740,6 +772,7 @@ function animateTextPair(
   animations: Animation[],
   restoreVisibility: Array<() => void>,
   durationMs: number,
+  easing: string,
 ): void {
   if (!pair) return;
   const { from, to } = pair;
@@ -762,7 +795,7 @@ function animateTextPair(
 
   const timing: KeyframeAnimationOptions = {
     duration: durationMs,
-    easing: MORPH_EASING,
+    easing,
     fill: 'both',
   };
   animations.push(fromClone.animate(
@@ -797,6 +830,7 @@ function animateControlPair(
   animations: Animation[],
   restoreVisibility: Array<() => void>,
   durationMs: number,
+  easing: string,
 ): void {
   if (!pair) return;
   const { from, to } = pair;
@@ -839,7 +873,7 @@ function animateControlPair(
 
   const timing: KeyframeAnimationOptions = {
     duration: durationMs,
-    easing: MORPH_EASING,
+    easing,
     fill: 'both',
   };
   const fromGeom = calculateArtworkGeometry(from.rect, to.rect);
@@ -877,6 +911,7 @@ function animateProgressPair(
   animations: Animation[],
   restoreVisibility: Array<() => void>,
   durationMs: number,
+  easing: string,
 ): void {
   if (!pair) return;
   const { from, to } = pair;
@@ -931,7 +966,7 @@ function animateProgressPair(
 
   const timing: KeyframeAnimationOptions = {
     duration: durationMs,
-    easing: MORPH_EASING,
+    easing,
     fill: 'both',
   };
   const geom = calculateArtworkGeometry(from.rect, to.rect);
@@ -1011,6 +1046,7 @@ function startMorph(
   progressPair?: ProgressMorphPair,
   containerPair?: ContainerMorphPair,
   durationMs = MORPH_DURATION,
+  curve: MorphCurve = DEFAULT_MORPH_CURVE,
 ): void {
   const overlay = document.createElement('div');
   const clipFrame = document.createElement('div');
@@ -1135,21 +1171,23 @@ function startMorph(
   activeTransition = current;
 
   try {
+    const easing = formatCurve(curve);
+    const momentumClose = direction === 'close' && curve !== DEFAULT_MORPH_CURVE;
     const opacity = Number.parseFloat(window.getComputedStyle(screen).opacity);
     current.animations.push(screen.animate(
       direction === 'open'
         ? [{ opacity: Number.isFinite(opacity) ? opacity : 0 }, { opacity: 1 }]
         : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0 }],
-      { duration: durationMs, easing: MORPH_EASING, fill: 'both' },
+      { duration: durationMs, easing, fill: 'both' },
     ));
     current.animations.push(shade.animate(
       direction === 'open' ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }],
-      { duration: durationMs, easing: MORPH_EASING, fill: 'both' },
+      { duration: durationMs, easing, fill: 'both' },
     ));
     animateContainerPair(containerPair, current.overlays, current.animations, durationMs);
-    textPairs.forEach((pair) => animateTextPair(pair, current.overlays, current.animations, current.restoreVisibility, durationMs));
-    animateControlPair(controlPair, current.overlays, current.animations, current.restoreVisibility, durationMs);
-    animateProgressPair(progressPair, current.overlays, current.animations, current.restoreVisibility, durationMs);
+    textPairs.forEach((pair) => animateTextPair(pair, current.overlays, current.animations, current.restoreVisibility, durationMs, easing));
+    animateControlPair(controlPair, current.overlays, current.animations, current.restoreVisibility, durationMs, easing);
+    animateProgressPair(progressPair, current.overlays, current.animations, current.restoreVisibility, durationMs, easing);
     const artworkAnimation = overlay.animate(
       [
         geometry.from,
@@ -1157,13 +1195,13 @@ function startMorph(
       ],
       {
         duration: durationMs,
-        easing: MORPH_EASING,
+        easing,
         fill: 'both',
       },
     );
     current.animations.push(artworkAnimation);
-    animateClipPath(current, artworkAnimation, startPath, endPath, from.rect, to.rect, durationMs);
-    animateSupportingUi(screen, direction, current.animations, durationMs);
+    animateClipPath(current, artworkAnimation, startPath, endPath, from.rect, to.rect, durationMs, curve);
+    animateSupportingUi(screen, direction, current.animations, durationMs, easing, momentumClose);
     artworkAnimation.onfinish = () => {
       applyMorphShapeFrame(
         current.clipFrame,
@@ -1265,7 +1303,7 @@ export function beginPendingArtworkMorph(trackId: string): void {
 export function closeNowPlayingWithMorph(
   trackId: string,
   onClose: () => void,
-  options?: { durationMs?: number },
+  options?: { durationMs?: number; curve?: MorphCurve },
 ): void {
   if (activeTransition?.direction === 'close') return;
   if (activeTransition?.direction === 'open') cancelActiveTransition();
@@ -1331,5 +1369,6 @@ export function closeNowPlayingWithMorph(
     progressPair,
     containerPair,
     options?.durationMs,
+    options?.curve,
   );
 }
