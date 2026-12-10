@@ -86,6 +86,13 @@ describe('continuous artwork clip-path morph', () => {
 
 describe('normalized shared-element clip geometry', () => {
   const miniPlayerShape = normalizedRoundedSquarePath(40, 40, 4, 4);
+  const nowPlayingShape = expandedDestinationPath(NOW_PLAYING_SHAPE, 1, 1);
+
+  it('normalizes the destination mask while matching the source path command structure', () => {
+    expect(nowPlayingShape).not.toBeNull();
+    expect(nowPlayingShape).toContain('M 0.05556 0.05556 H 0.94444');
+    expect(interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 0.5)).not.toBeNull();
+  });
 
   it('expresses the mini-player rounded-square mask independently of its pixel size', () => {
     expect(miniPlayerShape).toContain('M 0.1 0 H 0.9');
@@ -93,7 +100,7 @@ describe('normalized shared-element clip geometry', () => {
   });
 
   it('interpolates the normalized mini-player silhouette into the exact U-shaped destination path', () => {
-    const midpoint = interpolateClipPathData(miniPlayerShape, NOW_PLAYING_SHAPE, 0.5);
+    const midpoint = interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 0.5);
     expect(midpoint).not.toBeNull();
     expect(midpoint).not.toBe(miniPlayerShape);
     expect(midpoint).not.toBe(NOW_PLAYING_SHAPE);
@@ -101,16 +108,16 @@ describe('normalized shared-element clip geometry', () => {
     expect(midpoint).toContain('Z');
     expect(midpoint).not.toMatch(/NaN|undefined/);
     
-    expect(interpolateClipPathData(miniPlayerShape, NOW_PLAYING_SHAPE, 0)).toBe(miniPlayerShape);
-    expect(interpolateClipPathData(miniPlayerShape, NOW_PLAYING_SHAPE, 1)).toBe(NOW_PLAYING_SHAPE);
+    expect(interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 0)).toBe(miniPlayerShape);
+    expect(interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 1)).toBe(nowPlayingShape);
   });
 
   it('uses the same normalized geometry in reverse without changing the endpoint silhouettes', () => {
     const openingMidpoint = interpolateClipPathData(miniPlayerShape, NOW_PLAYING_SHAPE, 0.5);
-    const closingMidpoint = interpolateClipPathData(NOW_PLAYING_SHAPE, miniPlayerShape, 0.5);
+    const closingMidpoint = interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 0.5);
 
     expect(closingMidpoint).toBe(openingMidpoint);
-    expect(interpolateClipPathData(NOW_PLAYING_SHAPE, miniPlayerShape, 0)).toBe(NOW_PLAYING_SHAPE);
-    expect(interpolateClipPathData(NOW_PLAYING_SHAPE, miniPlayerShape, 1)).toBe(miniPlayerShape);
+    expect(interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 0)).toBe(nowPlayingShape);
+    expect(interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 1)).toBe(miniPlayerShape);
   });
 });
