@@ -338,9 +338,12 @@ function animateClipPath(
 }
 
 function clipPathFor(target: ArtworkTarget): string {
-  // The real Now Playing mask is already expressed in objectBoundingBox units.
-  // Reuse it unchanged so the destination endpoint is pixel-for-pixel identical.
-  if (target.visual.clipPathData) return target.visual.clipPathData;
+  // Convert the real objectBoundingBox mask to the same cubic-command topology
+  // as the rounded-square source. The inserted curves are degenerate, so the
+  // endpoint silhouette stays identical while every coordinate remains normalized.
+  if (target.visual.clipPathData) {
+    return expandedDestinationPath(target.visual.clipPathData, 1, 1) ?? target.visual.clipPathData;
+  }
 
   const radius = parseRadius(target.visual.borderTopLeftRadius, target.rect.width, target.rect.height);
   return normalizedRoundedSquarePath(target.rect.width, target.rect.height, radius.x, radius.y);
