@@ -113,7 +113,7 @@ describe('normalized shared-element clip geometry', () => {
   });
 
   it('uses the same normalized geometry in reverse without changing the endpoint silhouettes', () => {
-    const openingMidpoint = interpolateClipPathData(miniPlayerShape, NOW_PLAYING_SHAPE, 0.5);
+    const openingMidpoint = interpolateClipPathData(miniPlayerShape, nowPlayingShape ?? '', 0.5);
     const closingMidpoint = interpolateClipPathData(nowPlayingShape ?? '', miniPlayerShape, 0.5);
 
     expect(closingMidpoint).toBe(openingMidpoint);
