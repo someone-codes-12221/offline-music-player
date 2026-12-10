@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateFlipTransform, expandedDestinationPath, interpolateClipPathData, normalizedRoundedSquarePath, roundedSquarePath } from './artworkMorph';
+import { calculateFlipTransform, expandedDestinationPath, expandedNormalizedClipPath, interpolateClipPathData, normalizedRoundedSquarePath, roundedSquarePath } from './artworkMorph';
 
 describe('calculateFlipTransform', () => {
   it('uses the measured position and size of both artwork elements', () => {
@@ -86,7 +86,7 @@ describe('continuous artwork clip-path morph', () => {
 
 describe('normalized shared-element clip geometry', () => {
   const miniPlayerShape = normalizedRoundedSquarePath(40, 40, 4, 4);
-  const nowPlayingShape = expandedDestinationPath(NOW_PLAYING_SHAPE, 1, 1);
+  const nowPlayingShape = expandedNormalizedClipPath(NOW_PLAYING_SHAPE);
 
   it('normalizes the destination mask while matching the source path command structure', () => {
     expect(nowPlayingShape).not.toBeNull();
