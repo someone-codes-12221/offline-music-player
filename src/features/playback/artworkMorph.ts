@@ -162,22 +162,23 @@ function cancelActiveTransition(): void {
   if (current) cleanupTransition(current);
 }
 
-export function calculateFlipTransform(from: ArtworkRect, to: ArtworkRect): {
-  from: string;
-  to: string;
-  scaleX: number;
-  scaleY: number;
+/**
+ * Returns viewport-space geometry for the travelling artwork.
+ * Animating the actual rectangle makes its upward movement and two-axis growth
+ * explicit, instead of relying on a transform that can make the artwork appear
+ * to travel as a thumbnail-sized rectangle before the final scale is apparent.
+ */
+export function calculateArtworkGeometry(from: ArtworkRect, to: ArtworkRect): {
+  from: { left: string; top: string; width: string; height: string };
+  to: { left: string; top: string; width: string; height: string };
 } {
-  const scaleX = to.width / from.width;
-  const scaleY = to.height / from.height;
-  return {
-    from: 'translate(0px, 0px) scale(1, 1)',
-    to: 'translate(' + formatNumber(to.left - from.left) + 'px, ' +
-      formatNumber(to.top - from.top) + 'px) scale(' +
-      formatNumber(scaleX) + ', ' + formatNumber(scaleY) + ')',
-    scaleX,
-    scaleY,
-  };
+  const frame = (rect: ArtworkRect) => ({
+    left: formatNumber(rect.left) + 'px',
+    top: formatNumber(rect.top) + 'px',
+    width: formatNumber(rect.width) + 'px',
+    height: formatNumber(rect.height) + 'px',
+  });
+  return { from: frame(from), to: frame(to) };
 }
 
 function parseRadius(value: string, width: number, height: number): { x: number; y: number } {
@@ -437,36 +438,30 @@ function startMorph(
     return;
   }
 
-  const flip = calculateFlipTransform(from.rect, to.rect);
-  const localWidth = from.rect.width;
-  const localHeight = from.rect.height;
+  const geometry = calculateArtworkGeometry(from.rect, to.rect);
   const startPath = clipPathFor(from);
   const endPath = clipPathFor(to);
   const startImage = measureImageFrame(from.naturalWidth, from.naturalHeight, from.rect, from.visual.objectFit);
-  const targetImage = measureImageFrame(from.naturalWidth, from.naturalHeight, to.rect, to.visual.objectFit);
-  const endImage = {
-    left: targetImage.left / flip.scaleX,
-    top: targetImage.top / flip.scaleY,
-    width: targetImage.width / flip.scaleX,
-    height: targetImage.height / flip.scaleY,
-  };
+  // Image coordinates are relative to the overlay's current box. Because the
+  // overlay itself animates to the measured destination width and height, the
+  // destination image frame must stay in destination-local pixels (not FLIP-scaled
+  // source coordinates).
+  const endImage = measureImageFrame(from.naturalWidth, from.naturalHeight, to.rect, to.visual.objectFit);
 
   overlay.setAttribute('aria-hidden', 'true');
   Object.assign(overlay.style, {
     position: 'fixed',
-    left: from.rect.left + 'px',
-    top: from.rect.top + 'px',
-    width: localWidth + 'px',
-    height: localHeight + 'px',
+    left: geometry.from.left,
+    top: geometry.from.top,
+    width: geometry.from.width,
+    height: geometry.from.height,
     boxSizing: 'border-box',
     overflow: 'hidden',
     padding: '0',
     margin: '0',
     zIndex: '10001',
     pointerEvents: 'none',
-    transformOrigin: 'top left',
-    transform: flip.from,
-    willChange: 'transform',
+    willChange: 'left, top, width, height',
     border: from.visual.border,
     // The SVG clip path owns the silhouette; a second border-radius clip would
     // compound with the U-shape and distort it as FLIP scales the overlay.
@@ -568,8 +563,8 @@ function startMorph(
 
     const artworkAnimation = overlay.animate(
       [
-        { transform: flip.from, border: from.visual.border, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
-        { transform: flip.to, border: to.visual.border, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
+        { ...geometry.from, border: from.visual.border, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
+        { ...geometry.to, border: to.visual.border, boxShadow: to.visual.boxShadow, backgroundColor: to.visual.backgroundColor },
       ],
       {
         duration: MORPH_DURATION,
