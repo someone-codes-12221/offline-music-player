@@ -384,9 +384,9 @@ export class WebPlaybackService implements PlaybackService {
     await this.advance(true);
   }
 
-  async skipToPrevious(): Promise<void> {
+  async skipToPrevious(force = false): Promise<void> {
     if (!this.state.currentTrackId) return;
-    if (this.audio.currentTime > 3) {
+    if (!force && this.audio.currentTime > 3) {
       // The previous-track action at the start of a song is an intentional
       // replay, not a continuation of the earlier listening session.
       const pendingHistoryFlush = this.persistHistory(false, true);

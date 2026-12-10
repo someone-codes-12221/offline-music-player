@@ -291,19 +291,23 @@ export function NowPlayingScreen() {
     setShowQueue(false);
   };
 
-  const skipTrack = (direction: 'next' | 'prev') => {
+  const skipTrack = (direction: 'next' | 'prev', forcePrevious = false) => {
     setTrackSlideDir(direction);
     if (direction === 'next') void service.skipToNext();
-    else void service.skipToPrevious();
+    else void service.skipToPrevious(forcePrevious);
   };
 
-  const dismissNowPlaying = () => {
+  const dismissNowPlaying = (durationMs?: number) => {
     setShowMenu(false);
-    closeNowPlayingWithMorph(currentTrack.id, () => {
-      setDismissY(0);
-      setIsDismissDragging(false);
-      closeNowPlaying();
-    });
+    closeNowPlayingWithMorph(
+      currentTrack.id,
+      () => {
+        setDismissY(0);
+        setIsDismissDragging(false);
+        closeNowPlaying();
+      },
+      durationMs ? { durationMs } : undefined,
+    );
   };
 
   const handleLrcUpload = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -379,7 +383,7 @@ export function NowPlayingScreen() {
     setArtworkDragX(0);
 
     if (shouldSkip) {
-      skipTrack(dx < 0 ? 'next' : 'prev');
+      skipTrack(dx < 0 ? 'next' : 'prev', dx > 0);
     }
   };
 
@@ -444,7 +448,7 @@ export function NowPlayingScreen() {
 
     setIsDismissDragging(false);
     if (shouldDismiss) {
-      dismissNowPlaying();
+      dismissNowPlaying(340);
     } else {
       setDismissY(0);
     }
@@ -517,7 +521,7 @@ export function NowPlayingScreen() {
           <button
             type="button"
             className="playback-icon-button"
-            onClick={dismissNowPlaying}
+            onClick={() => dismissNowPlaying()}
             aria-label="Close now playing"
           >
             <ArrowDown size={21} />

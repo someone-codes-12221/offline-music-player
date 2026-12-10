@@ -217,7 +217,7 @@
 .now-playing-content {
   display: flex;
   width: 100%;
-  flex: 1;
+  flex: 1 0 auto;
   flex-direction: column;
   justify-content: flex-start;
   gap: clamp(13px, 2.2vh, 20px);
@@ -953,9 +953,6 @@
 .np-view-switch button.is-active {
   color: var(--color-text-primary);
 }
-.now-playing-content {
-  min-height: 0;
-}
 .now-playing-content--playing {
   gap: clamp(14px, 2.2vh, 22px);
   padding-top: clamp(12px, 2vh, 20px);
@@ -965,18 +962,32 @@
   padding-top: 13px;
 }
 .now-playing-content--lyrics {
+  flex: 1 1 0;
   gap: 12px;
   min-height: 0;
   padding: 12px 0 0;
   overflow: hidden;
 }
+.now-playing-content--lyrics:has(.playback-queue-panel, .playback-secondary-panel) {
+  flex: 0 0 auto;
+  overflow: visible;
+}
 .np-view-stage {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
   width: 100%;
+}
+.now-playing-content--lyrics .np-view-stage {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.now-playing-content--lyrics:has(.playback-queue-panel, .playback-secondary-panel) .np-view-stage {
+  flex: 0 0 auto;
+}
+.now-playing-content--lyrics:has(.playback-queue-panel, .playback-secondary-panel) .np-lyrics-view {
+  height: 62svh;
 }
 .np-view-stage--from-right {
   animation: np-stage-from-right 280ms cubic-bezier(0.22, 1, 0.36, 1) both;

@@ -134,7 +134,7 @@ export function MiniPlayer({ track, state, service, onOpen }: MiniPlayerProps) {
         void service.skipToNext();
       } else {
         setSlideDirection('prev');
-        void service.skipToPrevious();
+        void service.skipToPrevious(true);
       }
     }
   };

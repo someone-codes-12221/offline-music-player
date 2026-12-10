@@ -41,7 +41,7 @@ export interface PlaybackService {
   pause(): Promise<void>;
   seek(positionMs: number): Promise<void>;
   skipToNext(): Promise<void>;
-  skipToPrevious(): Promise<void>;
+  skipToPrevious(force?: boolean): Promise<void>;
   setShuffleMode(mode: ShuffleMode): Promise<void>;
   setRepeatMode(mode: RepeatMode): void;
   setPlaybackRate(rate: number): void;
