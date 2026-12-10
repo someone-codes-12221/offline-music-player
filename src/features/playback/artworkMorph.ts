@@ -416,7 +416,8 @@ function startMorph(
   onClose?: () => void,
 ): void {
   const overlay = document.createElement('div');
-  const image = document.createElement('img');
+  const artworkSvg = document.createElementNS(SVG_NAMESPACE, 'svg');
+  const image = document.createElementNS(SVG_NAMESPACE, 'image');
   if (typeof overlay.animate !== 'function' || typeof screen.animate !== 'function') {
     onClose?.();
     return;
@@ -447,27 +448,30 @@ function startMorph(
     backgroundColor: from.visual.backgroundColor,
   });
 
-  image.alt = '';
-  image.draggable = false;
-  image.decoding = 'async';
-  image.src = from.src;
-  Object.assign(image.style, {
+  // Render the travelling artwork and its animated mask in one SVG tree.
+  // This avoids cross-document CSS clip-path URL resolution on a temporary HTML
+  // overlay, which can leave the image rectangular until the destination appears.
+  artworkSvg.setAttribute('viewBox', '0 0 1 1');
+  artworkSvg.setAttribute('preserveAspectRatio', 'none');
+  artworkSvg.setAttribute('aria-hidden', 'true');
+  Object.assign(artworkSvg.style, {
     position: 'absolute',
+    inset: '0',
     display: 'block',
-    maxWidth: 'none',
-    maxHeight: 'none',
-    // Keep the image element the full size of the travelling frame.
-    // The frame owns all geometric growth; independently sizing the image to
-    // its natural aspect ratio creates a rectangular image inside a square morph.
-    left: '0px',
-    top: '0px',
     width: '100%',
     height: '100%',
-    objectFit: to.visual.objectFit === 'cover' ? 'cover' : 'contain',
-    objectPosition: 'center',
+    overflow: 'visible',
     pointerEvents: 'none',
   });
-  overlay.appendChild(image);
+  image.setAttribute('href', from.src);
+  image.setAttribute('x', '0');
+  image.setAttribute('y', '0');
+  image.setAttribute('width', '1');
+  image.setAttribute('height', '1');
+  image.setAttribute('preserveAspectRatio', to.visual.objectFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet');
+  image.setAttribute('pointer-events', 'none');
+  artworkSvg.appendChild(image);
+  overlay.appendChild(artworkSvg);
 
   const compatibleStartPath = interpolateClipPathData(startPath, endPath, 0);
   if (!compatibleStartPath) {
@@ -478,37 +482,19 @@ function startMorph(
 
   const token = ++transitionToken;
   const clipPathId = 'artwork-morph-clip-' + token;
-  const clipDefinitions = document.createElementNS(SVG_NAMESPACE, 'svg');
+  const clipDefinitions = artworkSvg;
   const definitions = document.createElementNS(SVG_NAMESPACE, 'defs');
   const clipPath = document.createElementNS(SVG_NAMESPACE, 'clipPath');
   const clipPathElement = document.createElementNS(SVG_NAMESPACE, 'path');
-  clipDefinitions.setAttribute('width', '0');
-  clipDefinitions.setAttribute('height', '0');
-  clipDefinitions.setAttribute('aria-hidden', 'true');
-  clipDefinitions.setAttribute('focusable', 'false');
-  Object.assign(clipDefinitions.style, {
-    position: 'fixed',
-    left: '0',
-    top: '0',
-    width: '0',
-    height: '0',
-    overflow: 'hidden',
-    pointerEvents: 'none',
-  });
   clipPath.setAttribute('id', clipPathId);
-  // The source and destination paths are normalized, so the mask follows the
-  // overlay's changing bounds without needing to be rescaled with the FLIP transform.
-  clipPath.setAttribute('clipPathUnits', 'objectBoundingBox');
+  // The SVG viewBox is normalized to 0..1, so user-space clip coordinates stay
+  // aligned with the image regardless of the overlay's animated pixel dimensions.
+  clipPath.setAttribute('clipPathUnits', 'userSpaceOnUse');
   clipPathElement.setAttribute('d', startPath);
   clipPath.appendChild(clipPathElement);
   definitions.appendChild(clipPath);
-  clipDefinitions.appendChild(definitions);
-
-  // Use the same SVG clip-path mechanism as the real Now Playing artwork.
-  // Only the path's coordinates change; the travelling image is clipped on every frame.
-  overlay.style.clipPath = 'url(#' + clipPathId + ')';
-  overlay.style.setProperty('-webkit-clip-path', 'url(#' + clipPathId + ')');
-  document.body.appendChild(clipDefinitions);
+  artworkSvg.insertBefore(definitions, image);
+  image.setAttribute('clip-path', 'url(#' + clipPathId + ')');
   document.body.appendChild(overlay);
 
   const restoreVisibility = [hideElement(from.element), hideElement(to.element)];
