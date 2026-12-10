@@ -13,6 +13,7 @@ import type {
   PersistedPlaybackState,
   PlaybackHistoryEntry,
   PlaybackOptions,
+  Playlist,
   TrackResumePosition,
 } from '../../types/music';
 
@@ -54,6 +55,7 @@ const DEFAULT_PREFERENCES: LibraryPreferences = {
   favouriteAlbumIds: [],
   favouriteArtistIds: [],
   recentSearches: [],
+  playlists: [],
 };
 
 export const DEFAULT_PLAYBACK_OPTIONS: PlaybackOptions = {
@@ -62,6 +64,9 @@ export const DEFAULT_PLAYBACK_OPTIONS: PlaybackOptions = {
   crossfadeEnabled: false,
   crossfadeDurationSeconds: 4,
   gaplessEnabled: false,
+  equalizerEnabled: false,
+  equalizerPreset: 'flat',
+  equalizerBands: [0, 0, 0, 0, 0],
 };
 
 let databasePromise: Promise<IDBPDatabase<LibraryDatabase>> | undefined;
@@ -109,7 +114,13 @@ export async function resetDatabaseConnectionForTests(): Promise<void> {
 
 export async function getPreferences(): Promise<LibraryPreferences> {
   const database = await openLibraryDatabase();
-  return (await database.get('preferences', 'library')) ?? { ...DEFAULT_PREFERENCES };
+  const stored = await database.get('preferences', 'library');
+  if (!stored) return { ...DEFAULT_PREFERENCES, playlists: [] };
+  return {
+    ...DEFAULT_PREFERENCES,
+    ...stored,
+    playlists: Array.isArray(stored.playlists) ? stored.playlists : [],
+  };
 }
 
 export async function savePreferences(preferences: LibraryPreferences): Promise<void> {
@@ -121,6 +132,10 @@ export async function savePreferences(preferences: LibraryPreferences): Promise<
     favouriteAlbumIds: [...new Set(preferences.favouriteAlbumIds)],
     favouriteArtistIds: [...new Set(preferences.favouriteArtistIds)],
     recentSearches: [...new Set(preferences.recentSearches)],
+    playlists: (preferences.playlists ?? []).map((playlist) => ({
+      ...playlist,
+      trackIds: [...new Set(playlist.trackIds)],
+    })),
   };
   await database.put('preferences', normalized);
 }
@@ -287,7 +302,96 @@ export async function loadLibrarySnapshot(): Promise<LibrarySnapshot> {
     .map((artist) => ({ ...artist, trackIds: artist.trackIds.filter((id) => visibleIds.has(id)), albumIds: artist.albumIds.filter((id) => visibleAlbums.some((album) => album.id === id)) }))
     .filter((artist) => visibleArtistIds.has(artist.id));
 
-  return { tracks, albums: visibleAlbums, artists: visibleArtists, folders, preferences };
+  const playlists = (preferences.playlists ?? []).map((playlist) => ({
+    ...playlist,
+    trackIds: playlist.trackIds.filter((id) => visibleIds.has(id)),
+  }));
+
+  return { tracks, albums: visibleAlbums, artists: visibleArtists, playlists, folders, preferences };
+}
+
+function createPlaylistId(): string {
+  return globalThis.crypto?.randomUUID?.() ??
+    'playlist-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+export async function getPlaylists(): Promise<Playlist[]> {
+  const preferences = await getPreferences();
+  return preferences.playlists ?? [];
+}
+
+export async function createPlaylist(name: string, trackIds: string[] = []): Promise<Playlist> {
+  const trimmed = name.trim() || 'Untitled Playlist';
+  const now = new Date().toISOString();
+  const playlist: Playlist = {
+    id: createPlaylistId(),
+    name: trimmed,
+    trackIds: [...new Set(trackIds)],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const preferences = await getPreferences();
+  preferences.playlists = [playlist, ...(preferences.playlists ?? [])];
+  await savePreferences(preferences);
+  return playlist;
+}
+
+export async function renamePlaylist(playlistId: string, name: string): Promise<void> {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const preferences = await getPreferences();
+  preferences.playlists = (preferences.playlists ?? []).map((item) =>
+    item.id === playlistId ? { ...item, name: trimmed, updatedAt: new Date().toISOString() } : item,
+  );
+  await savePreferences(preferences);
+}
+
+export async function deletePlaylist(playlistId: string): Promise<void> {
+  const preferences = await getPreferences();
+  preferences.playlists = (preferences.playlists ?? []).filter((item) => item.id !== playlistId);
+  await savePreferences(preferences);
+}
+
+export async function addTrackToPlaylist(playlistId: string, trackId: string): Promise<void> {
+  const preferences = await getPreferences();
+  preferences.playlists = (preferences.playlists ?? []).map((item) => {
+    if (item.id !== playlistId) return item;
+    if (item.trackIds.includes(trackId)) return item;
+    return {
+      ...item,
+      trackIds: [...item.trackIds, trackId],
+      updatedAt: new Date().toISOString(),
+    };
+  });
+  await savePreferences(preferences);
+}
+
+export async function removeTrackFromPlaylist(playlistId: string, trackId: string): Promise<void> {
+  const preferences = await getPreferences();
+  preferences.playlists = (preferences.playlists ?? []).map((item) => {
+    if (item.id !== playlistId) return item;
+    return {
+      ...item,
+      trackIds: item.trackIds.filter((id) => id !== trackId),
+      updatedAt: new Date().toISOString(),
+    };
+  });
+  await savePreferences(preferences);
+}
+
+export async function moveTrackInPlaylist(playlistId: string, trackId: string, direction: 'up' | 'down'): Promise<void> {
+  const preferences = await getPreferences();
+  preferences.playlists = (preferences.playlists ?? []).map((item) => {
+    if (item.id !== playlistId) return item;
+    const index = item.trackIds.indexOf(trackId);
+    const target = direction === 'up' ? index - 1 : index + 1;
+    if (index < 0 || target < 0 || target >= item.trackIds.length) return item;
+    const next = [...item.trackIds];
+    const [moved] = next.splice(index, 1);
+    if (moved) next.splice(target, 0, moved);
+    return { ...item, trackIds: next, updatedAt: new Date().toISOString() };
+  });
+  await savePreferences(preferences);
 }
 
 export async function setTrackFavourite(trackId: string, isFavourite: boolean): Promise<void> {
@@ -381,16 +485,31 @@ export async function getPlaybackState(): Promise<PersistedPlaybackState | undef
 
 export async function getPlaybackOptions(): Promise<PlaybackOptions> {
   const database = await openLibraryDatabase();
-  return (await database.get('playbackOptions', 'playback-options')) ?? { ...DEFAULT_PLAYBACK_OPTIONS };
+  const stored = await database.get('playbackOptions', 'playback-options');
+  if (!stored) return { ...DEFAULT_PLAYBACK_OPTIONS };
+  return {
+    ...DEFAULT_PLAYBACK_OPTIONS,
+    ...stored,
+    equalizerBands: Array.isArray(stored.equalizerBands) && stored.equalizerBands.length === 5
+      ? stored.equalizerBands
+      : [...(DEFAULT_PLAYBACK_OPTIONS.equalizerBands ?? [0, 0, 0, 0, 0])],
+  };
 }
 
 export async function savePlaybackOptions(options: PlaybackOptions): Promise<void> {
   const database = await openLibraryDatabase();
+  const bands = Array.isArray(options.equalizerBands) && options.equalizerBands.length === 5
+    ? options.equalizerBands.map((gain) => Math.max(-12, Math.min(12, Number.isFinite(gain) ? gain : 0))) as [number, number, number, number, number]
+    : [0, 0, 0, 0, 0] as [number, number, number, number, number];
   await database.put('playbackOptions', {
+    ...DEFAULT_PLAYBACK_OPTIONS,
     ...options,
     id: 'playback-options',
-    crossfadeEnabled: false,
-    crossfadeDurationSeconds: Math.max(1, Math.min(12, options.crossfadeDurationSeconds)),
+    crossfadeEnabled: Boolean(options.crossfadeEnabled),
+    crossfadeDurationSeconds: Math.max(1, Math.min(12, Number(options.crossfadeDurationSeconds) || 4)),
+    equalizerEnabled: Boolean(options.equalizerEnabled),
+    equalizerPreset: options.equalizerPreset ?? 'flat',
+    equalizerBands: bands,
   });
 }
 

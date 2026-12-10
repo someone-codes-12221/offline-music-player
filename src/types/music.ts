@@ -83,13 +83,17 @@ export interface PersistedPlaybackState {
   updatedAt: string;
 }
 
+export type EqualizerPresetId = 'flat' | 'bass-boost' | 'vocal' | 'treble-boost' | 'warm' | 'custom';
+
 export interface PlaybackOptions {
   id: 'playback-options';
   resumePositionEnabled: boolean;
-  /** The web engine deliberately reports crossfade as unavailable. */
   crossfadeEnabled: boolean;
   crossfadeDurationSeconds: number;
   gaplessEnabled: boolean;
+  equalizerEnabled?: boolean;
+  equalizerPreset?: EqualizerPresetId;
+  equalizerBands?: [number, number, number, number, number];
 }
 
 export interface TrackResumePosition {

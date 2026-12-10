@@ -21,6 +21,7 @@ interface PlaybackContextValue {
   openNowPlaying: () => void;
   closeNowPlaying: () => void;
   playContext: (tracks: LibraryTrack[], startTrackId: string) => Promise<void>;
+  playShuffled?: (tracks: LibraryTrack[]) => Promise<void>;
 }
 
 const PlaybackContext = createContext<PlaybackContextValue | null>(null);
@@ -63,9 +64,16 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     openNowPlaying: () => setNowPlayingOpen(true),
     closeNowPlaying: () => setNowPlayingOpen(false),
     playContext: (tracks, startTrackId) => service.playContext(tracks, startTrackId),
+    playShuffled: (tracks) => service.playShuffled
+      ? service.playShuffled(tracks)
+      : (tracks[0] ? service.playContext(tracks, tracks[0].id) : Promise.resolve()),
   }), [service, state, options, nowPlayingOpen]);
 
   return <PlaybackContext.Provider value={value}>{children}</PlaybackContext.Provider>;
+}
+
+export function useOptionalPlayback(): PlaybackContextValue | null {
+  return useContext(PlaybackContext);
 }
 
 export function usePlayback(): PlaybackContextValue {

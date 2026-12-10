@@ -874,4 +874,55 @@ describe('WebPlaybackService', () => {
     expect(service.getState().status).toBe('error');
     expect(service.getState().error).toMatch(/cannot decode/i);
   });
+
+  it('starts a random track and shuffles the rest when playShuffled is called', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    await saveTrack(thirdTrack);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.45);
+    try {
+      const audio = createAudio();
+      service = new WebPlaybackService(audio);
+      await service.initialize();
+      await service.playShuffled([firstTrack, secondTrack, thirdTrack]);
+
+      expect(service.getState().shuffleMode).toBe('normal');
+      expect(service.getState().currentTrackId).toBe(secondTrack.id);
+      expect(service.getState().queueTrackIds[0]).toBe(secondTrack.id);
+      expect(new Set(service.getState().queueTrackIds)).toEqual(new Set([firstTrack.id, secondTrack.id, thirdTrack.id]));
+      expect(service.getState().status).toBe('playing');
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('persists equalizer and crossfade options and begins crossfade onto secondary deck before track end', async () => {
+    await saveTrack(firstTrack);
+    await saveTrack(secondTrack);
+    const deckA = createAudio();
+    const deckB = createAudio();
+    service = new WebPlaybackService(deckA, deckB);
+    await service.initialize();
+
+    await service.updateOptions({
+      crossfadeEnabled: true,
+      crossfadeDurationSeconds: 5,
+      equalizerEnabled: true,
+      equalizerPreset: 'bass-boost',
+      equalizerBands: [6, 4, 0, -1, -1],
+    });
+    expect(service.getOptions().crossfadeEnabled).toBe(true);
+    expect(service.getOptions().crossfadeDurationSeconds).toBe(5);
+    expect(service.getOptions().equalizerPreset).toBe('bass-boost');
+
+    await service.playContext([firstTrack, secondTrack], firstTrack.id);
+    expect(service.getState().currentTrackId).toBe(firstTrack.id);
+
+    // Jump into crossfade trigger window (5s before 120s end -> position 116s)
+    advancePlayback(deckA, 116);
+
+    await waitFor(() => expect(service?.getState().currentTrackId).toBe(secondTrack.id));
+    expect(deckB.play).toHaveBeenCalledTimes(1);
+    expect(service.getState().status).toBe('playing');
+  });
 });

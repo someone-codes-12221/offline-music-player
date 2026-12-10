@@ -5,6 +5,7 @@ import type { PlaybackState } from '../../types/music';
 import { usePlayback } from './PlaybackContext';
 import { NowPlayingScreen } from './NowPlayingScreen';
 import { DEFAULT_ARTWORK_ACCENT, getArtworkAccent } from './artworkAccent';
+import { findInstrumentalGap, parseLrcText } from './lyrics';
 import { normalizePlaybackProgress } from './playbackProgress';
 
 vi.mock('./PlaybackContext', () => ({ usePlayback: vi.fn() }));
@@ -531,6 +532,63 @@ describe('NowPlayingScreen', () => {
     });
     const { container } = render(<NowPlayingScreen />);
     expect(container.firstChild).toBeNull();
+  });
+
+  it('exposes equalizer presets and crossfade controls inside More controls', () => {
+    render(<NowPlayingScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'More playback options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'More controls' }));
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Crossfade tracks/i }));
+    expect(service.updateOptions).toHaveBeenCalledWith({ crossfadeEnabled: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bass Boost' }));
+    expect(service.updateOptions).toHaveBeenCalledWith({
+      equalizerEnabled: true,
+      equalizerPreset: 'bass-boost',
+      equalizerBands: [6, 4, 0, -1, -1],
+    });
+  });
+
+  it('supports pasting synced .lrc lyrics and toggling zen lyrics mode', async () => {
+    render(<NowPlayingScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Lyrics' }));
+
+    const pasteBtn = await screen.findByRole('button', { name: /Paste/i });
+    fireEvent.click(pasteBtn);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Paste lyrics' });
+    const textarea = within(dialog).getByLabelText('Lyrics text');
+    fireEvent.change(textarea, {
+      target: { value: '[00:05.00]Hello darkness\n[00:12.00]Midnight signal calling' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save lyrics' }));
+
+    await waitFor(() => expect(screen.getByText('Midnight signal calling')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zen lyrics mode' }));
+    expect(screen.getByRole('dialog', { name: 'Now playing' })).toHaveClass('is-lyrics-zen');
+    fireEvent.click(screen.getByRole('button', { name: /Show controls/i }));
+    expect(screen.getByRole('dialog', { name: 'Now playing' })).not.toHaveClass('is-lyrics-zen');
+  });
+});
+
+describe('lyrics enhancements', () => {
+  it('parses enhanced inline word timestamps and detects instrumental gaps', () => {
+    const parsed = parseLrcText('[00:10.00]Hello <00:10.50>world\n[00:22.00]Next verse');
+    expect(parsed?.synced).toBe(true);
+    expect(parsed?.lines[0]?.text).toBe('Hello world');
+    expect(parsed?.lines[0]?.words).toEqual([
+      { text: 'Hello', timeMs: 10_000 },
+      { text: 'world', timeMs: 10_500 },
+    ]);
+
+    const introGap = findInstrumentalGap(parsed!.lines, 4_000, 60_000);
+    expect(introGap?.beforeLineIndex).toBe(0);
+
+    const interludeGap = findInstrumentalGap(parsed!.lines, 16_000, 60_000);
+    expect(interludeGap?.beforeLineIndex).toBe(1);
+    expect(interludeGap?.progress).toBeGreaterThan(0);
   });
 });
 

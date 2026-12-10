@@ -157,6 +157,10 @@ const SUPPORTING_UI_SELECTOR = [
   '.np-album-view .np-tracklist',
   '.np-album-view .np-album-controls',
   '.np-album-view .np-album-footer-actions',
+  '.np-lyrics-header__actions',
+  '.np-lyrics-sync-pill',
+  '.np-lyrics-scroll',
+  '.np-lyrics-controls__buttons > *:not(.playback-main-control)',
 ].join(', ');
 
 let pendingOpen: PendingOpen | null = null;
@@ -1318,8 +1322,10 @@ export function closeNowPlayingWithMorph(
   }
 
   const screen = document.querySelector<HTMLElement>('.now-playing-overlay');
-  const source = document.querySelector<HTMLElement>('.np-playing-artwork-wrap, .np-album-hero');
-  const surface = source?.querySelector<HTMLElement>('.np-playing-artwork, .np-album-artwork');
+  const source = document.querySelector<HTMLElement>('.np-playing-artwork-wrap, .np-album-hero, .np-lyrics-header__art');
+  const surface = source?.classList.contains('np-lyrics-header__art')
+    ? source
+    : source?.querySelector<HTMLElement>('.np-playing-artwork, .np-album-artwork');
   const destination = document.querySelector<HTMLElement>('.mini-player__artwork');
   const miniButton = destination?.closest<HTMLElement>('.mini-player__open');
 
@@ -1335,11 +1341,11 @@ export function closeNowPlayingWithMorph(
     return;
   }
   const miniPlayer = miniButton.closest<HTMLElement>('.mini-player');
-  const fromTitle = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy h1'));
-  const fromArtist = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy p'));
+  const fromTitle = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy h1, .np-lyrics-header__copy strong'));
+  const fromArtist = captureText(screen.querySelector<HTMLElement>('.np-playing-track__copy p, .np-lyrics-header__copy span'));
   const toTitle = captureText(miniButton.querySelector<HTMLElement>('.mini-player__title'));
   const toArtist = captureText(miniButton.querySelector<HTMLElement>('.mini-player__artist'));
-  const fromPlayButton = captureControl(screen.querySelector<HTMLElement>('.np-playing-controls .playback-main-control'));
+  const fromPlayButton = captureControl(screen.querySelector<HTMLElement>('.np-playing-controls .playback-main-control, .np-lyrics-controls .playback-main-control'));
   const toPlayButton = captureControl(miniPlayer?.querySelector<HTMLElement>('.mini-player__toggle') ?? null);
   const fromProgressBar = captureTimelineProgress(screen.querySelector<HTMLInputElement>('.np-playing-timeline input[type="range"]'));
   const toProgressBar = captureMiniProgress(miniPlayer?.querySelector<HTMLElement>('.mini-player__progress') ?? null);

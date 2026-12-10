@@ -118,9 +118,25 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
 .header-panel__recent { display: grid; gap: 7px; margin-top: 12px; }
 .header-panel__recent button { width: fit-content; padding: 4px 0; border: 0; background: transparent; color: var(--color-text-secondary); font-size: 11px; text-align: left; }
 .header-panel__results { display: grid; gap: 3px; margin-top: 10px; }
-.header-panel__results a { display: grid; grid-template-columns: 38px minmax(0, 1fr) 20px; align-items: center; gap: 9px; min-width: 0; padding: 6px 2px; border-bottom: 1px solid var(--color-border); color: var(--color-text-muted); }
+.header-panel__results a,
+.header-panel__results .header-panel__result-btn {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 38px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  text-align: left;
+}
+.header-panel__results .header-panel__result-btn:active { opacity: .75; transform: scale(.99); }
 .header-panel__result-art { width: 38px; }
-.header-panel__results a > span:nth-child(2) { display: grid; min-width: 0; gap: 3px; }
+.header-panel__results a > span:nth-child(2),
+.header-panel__results .header-panel__result-btn > span:nth-child(2) { display: grid; min-width: 0; gap: 3px; }
 .header-panel__results strong { overflow: hidden; color: var(--color-text-primary); font-size: 11px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .header-panel__results small { overflow: hidden; color: var(--color-text-muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 

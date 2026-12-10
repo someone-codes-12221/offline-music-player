@@ -31,7 +31,9 @@ function CategoryTestControls() {
   return (
     <div>
       <button type="button" onClick={() => navigate('/library?type=songs')}>Go to Songs section</button>
+      <button type="button" onClick={() => navigate('/library?type=albums')}>Go to Albums section</button>
       <button type="button" onClick={() => navigate('/library?type=artists')}>Go to Artists section</button>
+      <button type="button" onClick={() => navigate('/library?type=playlists')}>Go to Playlists section</button>
       <button type="button" onClick={() => navigate('/library?type=favourites')}>Go to Favourites section</button>
     </div>
   );
@@ -68,25 +70,58 @@ describe('LibraryPage', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
-  it('uses route-based categories and retains song favourites', async () => {
+  it('uses clean song rows with swipe-play-next only in songs, plus favourites, collection sheets, and playlists', async () => {
     await saveTrack(track);
     await rebuildCollections();
-    renderLibraryPage();
+    const { container } = renderLibraryPage();
 
     expect(await screen.findByText('Midnight Signal')).toBeInTheDocument();
     expect(screen.getByText('SONGS')).toBeInTheDocument();
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Shuffle play/i })).toBeInTheDocument();
+
+    // Clean song row removes the 3 inline right-hand action buttons
+    expect(screen.queryByRole('button', { name: 'More options for Midnight Signal' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add song to favourites' })).not.toBeInTheDocument();
+    expect(container.querySelector('.library-track[data-swipe-song-row="true"]')).toBeInTheDocument();
+
+    // Long-press / context menu opens Track Action Sheet to favourite
+    const songRow = screen.getByRole('button', { name: 'Play Midnight Signal' });
+    fireEvent.contextMenu(songRow);
+    const favAction = await screen.findByRole('button', { name: 'Add song to favourites' });
+    fireEvent.click(favAction);
+
+    // Check Albums sheet & Artist view do NOT expose song swipe-to-Play-Next rows
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Albums section' }));
+    expect(await screen.findByText('ALBUMS')).toBeInTheDocument();
+    expect(screen.getByText('Night Studies')).toBeInTheDocument();
+    expect(container.querySelector('[data-swipe-song-row="true"]')).toBeNull();
+
+    // Clicking the album card opens the Album Detail sheet
+    fireEvent.click(screen.getByText('Night Studies'));
+    expect(await screen.findByRole('dialog', { name: 'Night Studies' })).toBeInTheDocument();
+    expect(container.querySelector('[data-swipe-song-row="true"]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Go to Artists section' }));
     expect(await screen.findByText('ARTISTS')).toBeInTheDocument();
     expect(screen.getByText('North Window')).toBeInTheDocument();
+    expect(container.querySelector('[data-swipe-song-row="true"]')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Go to Songs section' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add song to favourites' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove song from favourites' })).toBeInTheDocument());
-
+    // Check Favourites contains the song cleanly without swipe-play-next enabled
     fireEvent.click(screen.getByRole('button', { name: 'Go to Favourites section' }));
     expect(await screen.findByText('SONGS')).toBeInTheDocument();
     expect(screen.getByText('Midnight Signal')).toBeInTheDocument();
+    expect(container.querySelector('.library-favourites [data-swipe-song-row="true"]')).toBeNull();
+
+    // Check Playlists creation and track addition
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Playlists section' }));
+    fireEvent.click(await screen.findByRole('button', { name: /New playlist/i }));
+    fireEvent.change(screen.getByLabelText('New playlist name'), { target: { value: 'Late Night' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByRole('dialog', { name: 'Playlist Late Night' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Add songs/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Midnight Signal/i }));
+    await waitFor(() => expect(screen.getByText('Added')).toBeInTheDocument());
   });
 });

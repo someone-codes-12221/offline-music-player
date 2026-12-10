@@ -1,4 +1,4 @@
-import type { Album, Artist, Track } from './music';
+import type { Album, Artist, Playlist, Track } from './music';
 
 export type AudioFormat = 'mp3' | 'flac' | 'wav' | 'm4a' | 'aac' | 'ogg';
 export type FolderAccessMode = 'handle' | 'reselect';
@@ -71,6 +71,7 @@ export interface LibraryPreferences {
   favouriteAlbumIds: string[];
   favouriteArtistIds: string[];
   recentSearches: string[];
+  playlists?: Playlist[];
   /** One-time marker for the 75% listening-history statistics migration. */
   listeningHistoryVersion?: number;
 }
@@ -79,6 +80,7 @@ export interface LibrarySnapshot {
   tracks: LibraryTrack[];
   albums: LibraryAlbum[];
   artists: LibraryArtist[];
+  playlists: Playlist[];
   folders: LibraryFolder[];
   preferences: LibraryPreferences;
 }

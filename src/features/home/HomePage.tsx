@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Clock3, Disc3, Headphones, Music2, PlayCircle } from 'lucide-react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { Clock3, Disc3, Headphones, Music2, PlayCircle, Shuffle } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
 import { SectionHeading } from '../../components/common/SectionHeading';
 import type { Album, Artist, Playlist, Track } from '../../types/music';
-import type { LibrarySnapshot } from '../../types/library';
+import type { LibrarySnapshot, LibraryTrack } from '../../types/library';
 import { getArtwork, loadLibrarySnapshot } from '../../services/library/database';
+import { useOptionalPlayback } from '../playback/PlaybackContext';
 import './home.css';
 
 interface HomePageProps {
@@ -18,7 +20,7 @@ function artistLabel(track: Track, artistsById: Map<string, Artist>) {
   const names = track.artistIds
     .map((id) => artistsById.get(id)?.name)
     .filter((name): name is string => Boolean(name));
-  return names.length > 0 ? names.join(', ') : 'Unknown artist';
+  return names.length > 0 ? names.join(', ') : (track.artist || 'Unknown artist');
 }
 
 function addedDate(value?: string) {
@@ -27,6 +29,19 @@ function addedDate(value?: string) {
   return Number.isNaN(date.getTime())
     ? 'Date unavailable'
     : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function toLibraryTracks(tracks: readonly Track[], artistsById: Map<string, Artist>): LibraryTrack[] {
+  return tracks.map((track) => ({
+    fingerprint: track.id,
+    fileName: track.title,
+    album: track.album || 'Unknown Album',
+    format: 'mp3',
+    fileSize: 0,
+    isFavourite: Boolean(track.isFavourite),
+    ...track,
+    artist: track.artist || artistLabel(track, artistsById),
+  })) as LibraryTrack[];
 }
 
 function Artwork({ track, size = 'regular' }: { track: Track; size?: 'regular' | 'large' }) {
@@ -70,6 +85,7 @@ export function HomePage({
   artists = [],
   playlists = [],
 }: HomePageProps) {
+  const playback = useOptionalPlayback();
   const [localLibrary, setLocalLibrary] = useState<LibrarySnapshot>();
   useEffect(() => {
     let active = true;
@@ -82,7 +98,7 @@ export function HomePage({
   const libraryTracks = tracks.length ? tracks : localLibrary?.tracks ?? [];
   const libraryAlbums = albums.length ? albums : localLibrary?.albums ?? [];
   const libraryArtists = artists.length ? artists : localLibrary?.artists ?? [];
-  const libraryPlaylists = playlists;
+  const libraryPlaylists = playlists.length ? playlists : localLibrary?.playlists ?? [];
   const artistsById = new Map(libraryArtists.map((artist) => [artist.id, artist]));
   const recentlyPlayed = [...libraryTracks]
     .filter((track) => Boolean(track.lastPlayedAt))
@@ -98,30 +114,67 @@ export function HomePage({
     .slice(0, 5);
 
   const stats = [
-    { label: 'Songs', value: libraryTracks.length, icon: Music2 },
-    { label: 'Albums', value: libraryAlbums.length, icon: Disc3 },
-    { label: 'Artists', value: libraryArtists.length, icon: Headphones },
-    { label: 'Playlists', value: libraryPlaylists.length, icon: PlayCircle },
+    { label: 'Songs', value: libraryTracks.length, icon: Music2, to: '/library?type=songs' },
+    { label: 'Albums', value: libraryAlbums.length, icon: Disc3, to: '/library?type=albums' },
+    { label: 'Artists', value: libraryArtists.length, icon: Headphones, to: '/library?type=artists' },
+    { label: 'Playlists', value: libraryPlaylists.length, icon: PlayCircle, to: '/library?type=playlists' },
   ];
+
+  const playFromList = (list: readonly Track[], trackId: string) => {
+    if (!playback) return;
+    void playback.playContext(toLibraryTracks(list, artistsById), trackId).catch(() => undefined);
+  };
+
+  const shuffleAllTracks = () => {
+    if (!playback || !libraryTracks.length) return;
+    const mapped = toLibraryTracks(libraryTracks, artistsById);
+    const runner = playback.playShuffled
+      ? playback.playShuffled(mapped)
+      : playback.playContext(mapped, mapped[0]!.id);
+    void runner.catch(() => undefined);
+  };
+
+  const handleRowKeyDown = (event: KeyboardEvent<HTMLElement>, list: readonly Track[], trackId: string) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      playFromList(list, trackId);
+    }
+  };
 
   return (
     <div className="page page-enter home-page">
       <section className="library-overview" aria-label="Library overview">
-        {stats.map(({ label, value, icon: Icon }) => (
-          <div className="overview-stat" key={label}>
+        {stats.map(({ label, value, icon: Icon, to }) => (
+          <Link className="overview-stat" key={label} to={to} aria-label={label + ': ' + value}>
             <Icon size={16} strokeWidth={1.55} aria-hidden="true" />
             <strong>{value}</strong>
             <span>{label}</span>
-          </div>
+          </Link>
         ))}
       </section>
+
+      {libraryTracks.length > 0 && playback ? (
+        <div className="home-quick-actions">
+          <button type="button" className="home-shuffle-pill" onClick={shuffleAllTracks}>
+            <Shuffle size={14} />
+            <span>Shuffle play library</span>
+          </button>
+        </div>
+      ) : null}
 
       <section className="home-section home-section--recent" aria-labelledby="recently-played-title">
         <SectionHeading id="recently-played-title" eyebrow="YOUR LISTENING" title="Recently played" />
         {recentlyPlayed.length > 0 ? (
           <div className="recent-carousel" aria-label="Recently played tracks">
             {recentlyPlayed.map((track) => (
-              <article className="recent-card" key={track.id}>
+              <article
+                className={'recent-card' + (playback ? ' is-interactive' : '')}
+                key={track.id}
+                role={playback ? 'button' : undefined}
+                tabIndex={playback ? 0 : undefined}
+                onClick={playback ? () => playFromList(recentlyPlayed, track.id) : undefined}
+                onKeyDown={playback ? (event) => handleRowKeyDown(event, recentlyPlayed, track.id) : undefined}
+              >
                 <Artwork track={track} size="large" />
                 <h3>{track.title}</h3>
                 <p>{artistLabel(track, artistsById)}</p>
@@ -143,7 +196,14 @@ export function HomePage({
         {mostPlayed.length > 0 ? (
           <div className="track-list">
             {mostPlayed.map((track, index) => (
-              <article className="track-row" key={track.id}>
+              <article
+                className={'track-row' + (playback ? ' is-interactive' : '')}
+                key={track.id}
+                role={playback ? 'button' : undefined}
+                tabIndex={playback ? 0 : undefined}
+                onClick={playback ? () => playFromList(mostPlayed, track.id) : undefined}
+                onKeyDown={playback ? (event) => handleRowKeyDown(event, mostPlayed, track.id) : undefined}
+              >
                 <span className="track-row__rank">{String(index + 1).padStart(2, '0')}</span>
                 <Artwork track={track} />
                 <div className="track-row__details">
@@ -171,7 +231,14 @@ export function HomePage({
         {recentlyAdded.length > 0 ? (
           <div className="track-list">
             {recentlyAdded.map((track) => (
-              <article className="track-row track-row--added" key={track.id}>
+              <article
+                className={'track-row track-row--added' + (playback ? ' is-interactive' : '')}
+                key={track.id}
+                role={playback ? 'button' : undefined}
+                tabIndex={playback ? 0 : undefined}
+                onClick={playback ? () => playFromList(recentlyAdded, track.id) : undefined}
+                onKeyDown={playback ? (event) => handleRowKeyDown(event, recentlyAdded, track.id) : undefined}
+              >
                 <Artwork track={track} />
                 <div className="track-row__details">
                   <h3>{track.title}</h3>

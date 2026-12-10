@@ -23,6 +23,7 @@ import {
   recordQualifiedListeningHistory,
   updateListeningHistory,
 } from '../library/database';
+import { WebAudioPipeline } from './audioPipeline';
 import { moveQueueItem, smartShuffle, shuffleUpcoming } from './queue';
 import {
   getContinuousListenedDeltaMs,
@@ -59,6 +60,40 @@ interface ListeningProgressSample {
   positionMs: number;
   atMs: number;
 }
+
+interface AudioDeck {
+  index: 0 | 1;
+  element: HTMLAudioElement;
+  objectUrl?: string;
+  activeSourceUrl?: string;
+  loadedTrackId?: string;
+  loadedGeneration: number;
+  mediaMetadataReady: boolean;
+  listeners: {
+    timeupdate: () => void;
+    loadedmetadata: () => void;
+    durationchange: () => void;
+    playing: () => void;
+    pause: () => void;
+    waiting: () => void;
+    canplay: () => void;
+    ended: () => void;
+    error: () => void;
+    seeking: () => void;
+    seeked: () => void;
+  };
+}
+
+interface CrossfadeRun {
+  outgoingIndex: 0 | 1;
+  incomingIndex: 0 | 1;
+  startedAt: number;
+  durationMs: number;
+  ticker: ReturnType<typeof setInterval>;
+}
+
+const PAUSE_FADE_MS = 160;
+const RESUME_FADE_SECONDS = 0.18;
 
 function monotonicNow(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -113,22 +148,22 @@ function audioErrorMessage(error: unknown): string {
 }
 
 export class WebPlaybackService implements PlaybackService {
-  private readonly audio: HTMLAudioElement;
+  private readonly decks: [AudioDeck, AudioDeck];
+  private activeDeckIndex: 0 | 1 = 0;
+  private webAudio?: WebAudioPipeline | null;
   private readonly listeners = new Set<(state: PlaybackState) => void>();
   private readonly tracks = new Map<string, LibraryTrack>();
   private state: PlaybackState = { ...INITIAL_STATE };
   private options: PlaybackOptions = { ...DEFAULT_PLAYBACK_OPTIONS };
   private initializePromise?: Promise<void>;
-  private objectUrl?: string;
   private mediaArtworkUrl?: string;
   private mediaSessionTrackId?: string;
-  private loadedTrackId?: string;
-  private activeSourceUrl?: string;
-  private loadedTrackGeneration = 0;
-  private mediaMetadataReady = false;
   private sourceOrder: string[] = [];
   private loadGeneration = 0;
   private playbackRequestId = 0;
+  private crossfadeGeneration = 0;
+  private crossfadePreparingId?: string;
+  private crossfadeRun?: CrossfadeRun;
   private readonly resumePositions = new Map<string, number>();
   private listeningSession?: ActiveListeningSession;
   private historySample?: ListeningProgressSample;
@@ -138,29 +173,139 @@ export class WebPlaybackService implements PlaybackService {
   private sleepTimeout?: ReturnType<typeof setTimeout>;
   private sleepTicker?: ReturnType<typeof setInterval>;
   private fadeTicker?: ReturnType<typeof setInterval>;
+  private pauseFadeTimer?: ReturnType<typeof setTimeout>;
   private sleepStopAfterTrack = false;
   private sleepFadeSeconds = 0;
 
-  constructor(audio: HTMLAudioElement = new Audio()) {
-    this.audio = audio;
-    this.audio.preload = 'auto';
-    this.audio.setAttribute('playsinline', 'true');
-    this.audio.addEventListener('timeupdate', this.onTimeUpdate);
-    this.audio.addEventListener('loadedmetadata', this.onLoadedMetadata);
-    this.audio.addEventListener('durationchange', this.onLoadedMetadata);
-    this.audio.addEventListener('playing', this.onPlaying);
-    this.audio.addEventListener('pause', this.onPause);
-    this.audio.addEventListener('waiting', this.onWaiting);
-    this.audio.addEventListener('canplay', this.onCanPlay);
-    this.audio.addEventListener('ended', this.onEnded);
-    this.audio.addEventListener('error', this.onError);
-    this.audio.addEventListener('seeking', this.onSeeking);
-    this.audio.addEventListener('seeked', this.onSeeked);
-    this.audio.volume = this.state.volume;
+  constructor(
+    audio: HTMLAudioElement = new Audio(),
+    secondaryAudio: HTMLAudioElement = new Audio(),
+  ) {
+    this.decks = [
+      this.createDeck(0, audio),
+      this.createDeck(1, secondaryAudio),
+    ];
+    this.decks[0].element.volume = this.state.volume;
+    this.decks[1].element.volume = this.state.volume;
     this.installMediaSessionHandlers();
   }
 
+  private get activeDeck(): AudioDeck {
+    return this.decks[this.activeDeckIndex];
+  }
+
+  private get standbyDeck(): AudioDeck {
+    return this.decks[this.activeDeckIndex === 0 ? 1 : 0];
+  }
+
+  private get audio(): HTMLAudioElement {
+    return this.activeDeck.element;
+  }
+
+  private createDeck(index: 0 | 1, element: HTMLAudioElement): AudioDeck {
+    element.preload = 'auto';
+    element.setAttribute('playsinline', 'true');
+    const deck: AudioDeck = {
+      index,
+      element,
+      loadedGeneration: 0,
+      mediaMetadataReady: false,
+      listeners: {
+        timeupdate: () => this.onTimeUpdate(deck),
+        loadedmetadata: () => this.onLoadedMetadata(deck),
+        durationchange: () => this.onLoadedMetadata(deck),
+        playing: () => this.onPlaying(deck),
+        pause: () => this.onPause(deck),
+        waiting: () => this.onWaiting(deck),
+        canplay: () => this.onCanPlay(deck),
+        ended: () => this.onEnded(deck),
+        error: () => this.onError(deck),
+        seeking: () => this.onSeeking(deck),
+        seeked: () => this.onSeeked(deck),
+      },
+    };
+    element.addEventListener('timeupdate', deck.listeners.timeupdate);
+    element.addEventListener('loadedmetadata', deck.listeners.loadedmetadata);
+    element.addEventListener('durationchange', deck.listeners.durationchange);
+    element.addEventListener('playing', deck.listeners.playing);
+    element.addEventListener('pause', deck.listeners.pause);
+    element.addEventListener('waiting', deck.listeners.waiting);
+    element.addEventListener('canplay', deck.listeners.canplay);
+    element.addEventListener('ended', deck.listeners.ended);
+    element.addEventListener('error', deck.listeners.error);
+    element.addEventListener('seeking', deck.listeners.seeking);
+    element.addEventListener('seeked', deck.listeners.seeked);
+    return deck;
+  }
+
+  private destroyDeck(deck: AudioDeck): void {
+    const { element, listeners } = deck;
+    element.pause();
+    element.removeEventListener('timeupdate', listeners.timeupdate);
+    element.removeEventListener('loadedmetadata', listeners.loadedmetadata);
+    element.removeEventListener('durationchange', listeners.durationchange);
+    element.removeEventListener('playing', listeners.playing);
+    element.removeEventListener('pause', listeners.pause);
+    element.removeEventListener('waiting', listeners.waiting);
+    element.removeEventListener('canplay', listeners.canplay);
+    element.removeEventListener('ended', listeners.ended);
+    element.removeEventListener('error', listeners.error);
+    element.removeEventListener('seeking', listeners.seeking);
+    element.removeEventListener('seeked', listeners.seeked);
+    element.removeAttribute('src');
+    element.load();
+    this.releaseDeckObjectUrl(deck);
+  }
+
+  private ensureWebAudio(): WebAudioPipeline | null {
+    if (this.webAudio === null) return null;
+    if (!this.webAudio) {
+      this.webAudio = WebAudioPipeline.tryCreate([
+        this.decks[0].element,
+        this.decks[1].element,
+      ]);
+      if (this.webAudio) {
+        this.webAudio.setDeckGain(this.activeDeckIndex, 1);
+        this.webAudio.setDeckGain(this.activeDeckIndex === 0 ? 1 : 0, 0);
+        this.webAudio.setMasterVolume(this.state.muted ? 0 : this.state.volume);
+        this.webAudio.applyEqualizer(
+          Boolean(this.options.equalizerEnabled),
+          this.options.equalizerBands ?? [0, 0, 0, 0, 0],
+        );
+      }
+    }
+    if (this.webAudio) this.webAudio.resume();
+    return this.webAudio;
+  }
+
+  private setMasterAudioLevel(level: number, rampSeconds = 0, startFrom?: number): void {
+    const safeLevel = Math.max(0, Math.min(1, level));
+    if (this.webAudio) {
+      this.webAudio.setMasterVolume(safeLevel, rampSeconds, startFrom);
+      return;
+    }
+    this.decks.forEach((deck) => {
+      if (!this.crossfadeRun || deck.index === this.activeDeckIndex) {
+        deck.element.volume = safeLevel;
+      }
+    });
+  }
+
+  private setDeckBlend(deckIndex: 0 | 1, level: number): void {
+    const safeLevel = Math.max(0, Math.min(1, level));
+    if (this.webAudio) {
+      this.webAudio.setDeckGain(deckIndex, safeLevel);
+      return;
+    }
+    this.decks[deckIndex].element.volume = (this.state.muted ? 0 : this.state.volume) * safeLevel;
+  }
+
   getState = (): PlaybackState => ({ ...this.state, queueTrackIds: [...this.state.queueTrackIds] });
+
+  getAudioEnergy = (): number => {
+    if (this.state.status !== 'playing' || !this.webAudio) return 0;
+    return this.webAudio.getAudioEnergy();
+  };
 
   getPlaybackProgress = (): number => {
     if (!this.isActiveMediaReady()) return 0;
@@ -183,7 +328,10 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   getOptions(): PlaybackOptions {
-    return { ...this.options };
+    return {
+      ...this.options,
+      equalizerBands: this.options.equalizerBands ? [...this.options.equalizerBands] as [number, number, number, number, number] : [0, 0, 0, 0, 0],
+    };
   }
 
   subscribe = (listener: (state: PlaybackState) => void): (() => void) => {
@@ -224,18 +372,23 @@ export class WebPlaybackService implements PlaybackService {
     for (const id of restoredQueueTrackIds) {
       if (!this.sourceOrder.includes(id)) this.sourceOrder.push(id);
     }
-    this.audio.volume = saved?.volume ?? 0.8;
-    this.audio.muted = saved?.muted ?? false;
-    this.audio.playbackRate = saved?.playbackRate ?? 1;
+    const volume = saved?.volume ?? 0.8;
+    const muted = saved?.muted ?? false;
+    const playbackRate = saved?.playbackRate ?? 1;
+    this.decks.forEach((deck) => {
+      deck.element.volume = volume;
+      deck.element.muted = muted;
+      deck.element.playbackRate = playbackRate;
+    });
     this.state = {
       ...INITIAL_STATE,
       currentTrackId,
       queueTrackIds: restoredQueueTrackIds,
       shuffleMode: saved?.shuffleMode ?? 'off',
       repeatMode: saved?.repeatMode ?? 'off',
-      playbackRate: saved?.playbackRate ?? 1,
-      volume: saved?.volume ?? 0.8,
-      muted: saved?.muted ?? false,
+      playbackRate,
+      volume,
+      muted,
       status: currentTrackId ? 'paused' : 'idle',
       durationMs: 0,
     };
@@ -278,6 +431,26 @@ export class WebPlaybackService implements PlaybackService {
     this.persist();
     this.emit();
     await this.activateTrack(startTrackId, true, true);
+  }
+
+  async playShuffled(context: LibraryTrack[]): Promise<void> {
+    const available = uniqueTracks(context);
+    if (!available.length) return;
+    this.setLibraryTracks(available);
+    const ids = available.map((track) => track.id);
+    const pickedIndex = Math.floor(Math.random() * available.length);
+    const startTrack = available[pickedIndex]!;
+    const remainingIds = ids.filter((id) => id !== startTrack.id);
+    this.sourceOrder = [...ids];
+    const queue = [startTrack.id, ...shuffleUpcoming(remainingIds, Math.random, this.state.currentTrackId ?? undefined)];
+    this.state = {
+      ...this.state,
+      shuffleMode: 'normal',
+      queueTrackIds: queue,
+    };
+    this.persist();
+    this.emit();
+    await this.activateTrack(startTrack.id, true, true);
   }
 
   async playTrack(track: LibraryTrack, context: LibraryTrack[] = [track]): Promise<void> {
@@ -343,18 +516,47 @@ export class WebPlaybackService implements PlaybackService {
     this.emit();
   }
 
+  private clearPauseFade(): void {
+    if (this.pauseFadeTimer !== undefined) {
+      clearTimeout(this.pauseFadeTimer);
+      this.pauseFadeTimer = undefined;
+    }
+  }
+
   async play(): Promise<void> {
+    this.clearPauseFade();
     const id = this.state.currentTrackId ?? this.state.queueTrackIds[0];
     if (!id) return;
-    if (!this.loadedTrackId || this.loadedTrackId !== id || !this.audio.src) {
+    if (!this.activeDeck.loadedTrackId || this.activeDeck.loadedTrackId !== id || !this.audio.src) {
       await this.activateTrack(id, true, true);
       return;
     }
-    await this.startPlayback(this.loadGeneration);
+    await this.startPlayback(this.loadGeneration, true);
   }
 
   async pause(): Promise<void> {
     this.playbackRequestId += 1;
+    this.cancelCrossfade();
+    this.clearPauseFade();
+
+    const pipeline = this.webAudio;
+    if (pipeline && this.state.status === 'playing' && !this.state.muted && !this.audio.paused) {
+      this.historySample = undefined;
+      this.update({ status: 'paused', isBuffering: false });
+      this.persist();
+      pipeline.setMasterVolume(0.0001, PAUSE_FADE_MS / 1000);
+      const targetAudio = this.audio;
+      const reqId = this.playbackRequestId;
+      this.pauseFadeTimer = setTimeout(() => {
+        this.pauseFadeTimer = undefined;
+        if (this.playbackRequestId !== reqId) return;
+        targetAudio.pause();
+        pipeline.setMasterVolume(this.state.muted ? 0 : this.state.volume, 0);
+      }, PAUSE_FADE_MS);
+      await Promise.all([this.persistResumePosition(), this.persistHistory(false)]);
+      return;
+    }
+
     this.audio.pause();
     this.update({ status: 'paused', isBuffering: false });
     this.persist();
@@ -365,6 +567,7 @@ export class WebPlaybackService implements PlaybackService {
     if (!this.state.currentTrackId || !Number.isFinite(positionMs) || !this.isActiveMediaReady()) return;
     const maximum = this.getActiveAudioDurationSeconds();
     if (!maximum) return;
+    this.cancelCrossfade();
     const seconds = Math.max(0, Math.min(positionMs / 1000, maximum));
     try {
       // A seek changes the media position, not the amount actually listened to.
@@ -454,32 +657,47 @@ export class WebPlaybackService implements PlaybackService {
   setPlaybackRate(rate: number): void {
     const allowed = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
     const safeRate = allowed.includes(rate) ? rate : 1;
-    this.audio.playbackRate = safeRate;
+    this.decks.forEach((deck) => {
+      deck.element.playbackRate = safeRate;
+    });
     this.update({ playbackRate: safeRate });
     this.persist();
   }
 
   setVolume(volume: number): void {
     const safeVolume = Math.max(0, Math.min(1, volume));
-    this.audio.volume = safeVolume;
-    this.audio.muted = false;
+    this.decks.forEach((deck) => {
+      deck.element.muted = false;
+    });
     this.update({ volume: safeVolume, muted: false });
+    this.setMasterAudioLevel(safeVolume);
     this.persist();
   }
 
   setMuted(muted: boolean): void {
-    this.audio.muted = muted;
+    this.decks.forEach((deck) => {
+      deck.element.muted = muted;
+    });
     this.update({ muted });
+    this.setMasterAudioLevel(muted ? 0 : this.state.volume);
     this.persist();
   }
 
   async updateOptions(patch: Partial<PlaybackOptions>): Promise<void> {
+    const rawBands = patch.equalizerBands ?? this.options.equalizerBands ?? [0, 0, 0, 0, 0];
+    const equalizerBands = rawBands.map((gain) => Math.max(-12, Math.min(12, Number.isFinite(gain) ? gain : 0))) as [number, number, number, number, number];
     this.options = {
       ...this.options,
       ...patch,
       id: 'playback-options',
-      crossfadeEnabled: false,
+      crossfadeEnabled: patch.crossfadeEnabled ?? this.options.crossfadeEnabled,
+      crossfadeDurationSeconds: Math.max(1, Math.min(12, patch.crossfadeDurationSeconds ?? this.options.crossfadeDurationSeconds)),
+      equalizerEnabled: patch.equalizerEnabled ?? this.options.equalizerEnabled,
+      equalizerPreset: patch.equalizerPreset ?? this.options.equalizerPreset,
+      equalizerBands,
     };
+    if (this.options.equalizerEnabled) this.ensureWebAudio();
+    this.webAudio?.applyEqualizer(Boolean(this.options.equalizerEnabled), equalizerBands);
     await savePlaybackOptions(this.options);
     this.emit();
   }
@@ -526,7 +744,7 @@ export class WebPlaybackService implements PlaybackService {
     this.sleepTimeout = undefined;
     this.sleepTicker = undefined;
     this.fadeTicker = undefined;
-    if (wasFading) this.audio.volume = this.state.volume;
+    if (wasFading) this.setMasterAudioLevel(this.state.muted ? 0 : this.state.volume);
     this.sleepStopAfterTrack = false;
     this.sleepFadeSeconds = 0;
     this.update({
@@ -540,22 +758,13 @@ export class WebPlaybackService implements PlaybackService {
     await this.persistResumePosition();
     await this.persistHistory(false, true);
     this.cancelSleepTimer();
+    this.cancelCrossfade();
+    this.clearPauseFade();
     this.playbackRequestId += 1;
-    this.audio.pause();
-    this.audio.removeEventListener('timeupdate', this.onTimeUpdate);
-    this.audio.removeEventListener('loadedmetadata', this.onLoadedMetadata);
-    this.audio.removeEventListener('durationchange', this.onLoadedMetadata);
-    this.audio.removeEventListener('playing', this.onPlaying);
-    this.audio.removeEventListener('pause', this.onPause);
-    this.audio.removeEventListener('waiting', this.onWaiting);
-    this.audio.removeEventListener('canplay', this.onCanPlay);
-    this.audio.removeEventListener('ended', this.onEnded);
-    this.audio.removeEventListener('error', this.onError);
-    this.audio.removeEventListener('seeking', this.onSeeking);
-    this.audio.removeEventListener('seeked', this.onSeeked);
-    this.audio.removeAttribute('src');
-    this.audio.load();
-    this.releaseObjectUrl();
+    this.destroyDeck(this.decks[0]);
+    this.destroyDeck(this.decks[1]);
+    this.webAudio?.destroy();
+    this.webAudio = undefined;
     if (this.mediaArtworkUrl) URL.revokeObjectURL(this.mediaArtworkUrl);
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try {
@@ -697,22 +906,51 @@ export class WebPlaybackService implements PlaybackService {
     }
   }
 
+  private cancelCrossfade(): void {
+    this.crossfadeGeneration += 1;
+    this.crossfadePreparingId = undefined;
+    const run = this.crossfadeRun;
+    if (run) {
+      clearInterval(run.ticker);
+      this.crossfadeRun = undefined;
+      const outgoing = this.decks[run.outgoingIndex];
+      outgoing.element.pause();
+      outgoing.element.removeAttribute('src');
+      outgoing.element.load();
+      this.releaseDeckObjectUrl(outgoing);
+      this.resetDeckMetadata(outgoing);
+      this.setDeckBlend(run.outgoingIndex, 0);
+      this.setDeckBlend(run.incomingIndex, 1);
+    }
+  }
+
+  private resetDeckMetadata(deck: AudioDeck): void {
+    deck.activeSourceUrl = undefined;
+    deck.loadedTrackId = undefined;
+    deck.loadedGeneration = 0;
+    deck.mediaMetadataReady = false;
+  }
+
+  private releaseDeckObjectUrl(deck: AudioDeck): void {
+    if (deck.objectUrl) URL.revokeObjectURL(deck.objectUrl);
+    deck.objectUrl = undefined;
+  }
+
   private async activateTrack(trackId: string, userInitiated: boolean, autoplay: boolean): Promise<void> {
-    const previousTrackId = this.loadedTrackId === this.state.currentTrackId
+    this.cancelCrossfade();
+    this.clearPauseFade();
+
+    const deck = this.activeDeck;
+    const previousTrackId = deck.loadedTrackId === this.state.currentTrackId
       ? this.state.currentTrackId
       : null;
     const previousPositionMs = previousTrackId
-      ? Math.max(0, this.audio.currentTime * 1000)
+      ? Math.max(0, deck.element.currentTime * 1000)
       : 0;
     const generation = ++this.loadGeneration;
     this.playbackRequestId += 1;
 
-    // Publish the new track identity and clear the old timeline synchronously,
-    // before any persistence or source-resolution work.
-    this.mediaMetadataReady = false;
-    this.activeSourceUrl = undefined;
-    this.loadedTrackId = undefined;
-    this.loadedTrackGeneration = 0;
+    this.resetDeckMetadata(deck);
     this.pendingResumeMs = this.options.resumePositionEnabled
       ? this.resumePositions.get(trackId) ?? 0
       : 0;
@@ -725,18 +963,15 @@ export class WebPlaybackService implements PlaybackService {
       durationMs: 0,
     });
 
-    // These writes belong to the outgoing track. They must not delay starting
-    // the incoming one, especially on mobile browsers with short-lived gestures.
     void Promise.all([
       this.persistTrackResumePosition(previousTrackId, previousPositionMs),
       this.persistHistory(false, true),
     ]).catch(() => undefined);
 
-    // Detach the previous resource before resolving the next one.
-    this.audio.pause();
-    this.audio.removeAttribute('src');
-    this.audio.load();
-    this.releaseObjectUrl();
+    deck.element.pause();
+    deck.element.removeAttribute('src');
+    deck.element.load();
+    this.releaseDeckObjectUrl(deck);
     this.lastResumeWrite = 0;
 
     try {
@@ -760,36 +995,32 @@ export class WebPlaybackService implements PlaybackService {
         return;
       }
 
-      this.objectUrl = url;
-      this.activeSourceUrl = url;
-      this.loadedTrackId = trackId;
-      this.loadedTrackGeneration = generation;
-      this.audio.src = url;
-      this.audio.playbackRate = this.state.playbackRate;
-      this.audio.volume = this.state.volume;
-      this.audio.muted = this.state.muted;
-      this.audio.load();
+      deck.objectUrl = url;
+      deck.activeSourceUrl = url;
+      deck.loadedTrackId = trackId;
+      deck.loadedGeneration = generation;
+      deck.element.src = url;
+      deck.element.playbackRate = this.state.playbackRate;
+      deck.element.muted = this.state.muted;
+      this.setDeckBlend(deck.index, 1);
+      this.setDeckBlend(deck.index === 0 ? 1 : 0, 0);
+      this.setMasterAudioLevel(this.state.muted ? 0 : this.state.volume);
+      deck.element.load();
 
       if (this.pendingResumeMs > 0 && this.isActiveMediaReady(generation)) {
         this.applyPendingResume();
       }
 
-      // Persist the selected queue cursor immediately, then request playback
-      // in the same turn as source assignment. The browser's play() promise
-      // remains pending until it can actually start or rejects with a reason.
       this.persist();
       if (autoplay) {
-        await this.startPlayback(generation);
+        await this.startPlayback(generation, false);
       } else {
-        this.update({ status: 'paused', isBuffering: !this.mediaMetadataReady });
+        this.update({ status: 'paused', isBuffering: !deck.mediaMetadataReady });
       }
     } catch (error) {
       if (generation !== this.loadGeneration) return;
-      this.releaseObjectUrl();
-      this.activeSourceUrl = undefined;
-      this.loadedTrackId = undefined;
-      this.loadedTrackGeneration = 0;
-      this.mediaMetadataReady = false;
+      this.releaseDeckObjectUrl(deck);
+      this.resetDeckMetadata(deck);
       this.update({
         status: 'error',
         isBuffering: false,
@@ -800,12 +1031,135 @@ export class WebPlaybackService implements PlaybackService {
     }
   }
 
-  private async startPlayback(generation: number): Promise<void> {
-    const requestId = ++this.playbackRequestId;
+  private getNextQueueTrackId(): string | null {
+    if (!this.state.currentTrackId) return null;
+    const currentIndex = this.state.queueTrackIds.indexOf(this.state.currentTrackId);
+    const nextIndex = currentIndex + 1;
+    if (nextIndex < this.state.queueTrackIds.length) {
+      return this.state.queueTrackIds[nextIndex] ?? null;
+    }
+    if (this.state.repeatMode === 'all' && this.state.queueTrackIds.length > 0) {
+      return this.state.queueTrackIds[0] ?? null;
+    }
+    return null;
+  }
+
+  private async beginCrossfade(nextTrackId: string, remainingSeconds: number): Promise<void> {
+    if (this.crossfadePreparingId || this.crossfadeRun) return;
+    const generation = ++this.crossfadeGeneration;
+    this.crossfadePreparingId = nextTrackId;
+
+    const outgoingDeck = this.activeDeck;
+    const incomingDeck = this.standbyDeck;
+    const outgoingTrackId = this.state.currentTrackId;
+
     try {
-      // Call play() immediately after source assignment. The browser keeps
-      // this request pending until media can start or rejects it with a reason.
-      const playPromise = this.audio.play();
+      const track = this.tracks.get(nextTrackId) ?? await getTrackRecord(nextTrackId);
+      if (!track || generation !== this.crossfadeGeneration) {
+        if (this.crossfadePreparingId === nextTrackId) this.crossfadePreparingId = undefined;
+        return;
+      }
+      this.tracks.set(nextTrackId, track);
+
+      const url = await this.resolveTrackSource(track, false);
+      if (generation !== this.crossfadeGeneration || this.state.status !== 'playing') {
+        URL.revokeObjectURL(url);
+        if (this.crossfadePreparingId === nextTrackId) this.crossfadePreparingId = undefined;
+        return;
+      }
+
+      // Close out the outgoing track's listening session cleanly before switching active deck.
+      this.sampleListeningProgress(true);
+      void Promise.all([
+        this.persistTrackResumePosition(outgoingTrackId, 0),
+        this.persistHistory(true, true),
+      ]).catch(() => undefined);
+
+      // Prepare incoming deck while outgoing continues playing.
+      this.releaseDeckObjectUrl(incomingDeck);
+      this.resetDeckMetadata(incomingDeck);
+      const loadGen = ++this.loadGeneration;
+      this.playbackRequestId += 1;
+      const reqId = this.playbackRequestId;
+
+      incomingDeck.objectUrl = url;
+      incomingDeck.activeSourceUrl = url;
+      incomingDeck.loadedTrackId = nextTrackId;
+      incomingDeck.loadedGeneration = loadGen;
+      incomingDeck.element.src = url;
+      incomingDeck.element.playbackRate = this.state.playbackRate;
+      incomingDeck.element.muted = this.state.muted;
+      incomingDeck.element.load();
+
+      // Switch logical active deck to incoming
+      this.activeDeckIndex = incomingDeck.index;
+      this.pendingResumeMs = 0;
+      this.setDeckBlend(incomingDeck.index, 0.01);
+      this.setDeckBlend(outgoingDeck.index, 1);
+
+      this.update({
+        currentTrackId: nextTrackId,
+        status: 'playing',
+        isBuffering: !incomingDeck.mediaMetadataReady,
+        error: null,
+        positionMs: 0,
+        durationMs: 0,
+      });
+      this.persist();
+
+      await incomingDeck.element.play();
+      if (generation !== this.crossfadeGeneration || reqId !== this.playbackRequestId) return;
+      this.crossfadePreparingId = undefined;
+
+      const fadeDurationMs = Math.max(400, Math.min(this.options.crossfadeDurationSeconds, remainingSeconds) * 1000);
+      const startedAt = monotonicNow();
+      const run: CrossfadeRun = {
+        outgoingIndex: outgoingDeck.index,
+        incomingIndex: incomingDeck.index,
+        startedAt,
+        durationMs: fadeDurationMs,
+        ticker: setInterval(() => {
+          const progress = Math.min(1, (monotonicNow() - startedAt) / fadeDurationMs);
+          // Equal-power fade curve prevents a dip in perceived loudness mid-transition.
+          const outGain = Math.cos(progress * (Math.PI / 2));
+          const inGain = Math.sin(progress * (Math.PI / 2));
+          this.setDeckBlend(run.outgoingIndex, outGain);
+          this.setDeckBlend(run.incomingIndex, inGain);
+
+          if (progress >= 1) {
+            clearInterval(run.ticker);
+            if (this.crossfadeRun === run) this.crossfadeRun = undefined;
+            const outDeck = this.decks[run.outgoingIndex];
+            outDeck.element.pause();
+            outDeck.element.removeAttribute('src');
+            outDeck.element.load();
+            this.releaseDeckObjectUrl(outDeck);
+            this.resetDeckMetadata(outDeck);
+            this.setDeckBlend(run.outgoingIndex, 0);
+            this.setDeckBlend(run.incomingIndex, 1);
+          }
+        }, 40),
+      };
+      this.crossfadeRun = run;
+    } catch {
+      if (this.crossfadePreparingId === nextTrackId) this.crossfadePreparingId = undefined;
+    }
+  }
+
+  private async startPlayback(generation: number, fadeIn: boolean): Promise<void> {
+    const requestId = ++this.playbackRequestId;
+    const deck = this.activeDeck;
+    const pipeline = this.ensureWebAudio();
+    if (pipeline) {
+      if (fadeIn && !this.state.muted && !this.crossfadeRun) {
+        pipeline.setMasterVolume(this.state.volume, RESUME_FADE_SECONDS, 0.01);
+      } else {
+        pipeline.setMasterVolume(this.state.muted ? 0 : this.state.volume, 0);
+      }
+    }
+
+    try {
+      const playPromise = deck.element.play();
       await playPromise;
       if (requestId !== this.playbackRequestId || !this.isCurrentTrackLoad(generation)) return;
       if (!this.isActiveMediaSource(generation)) {
@@ -816,7 +1170,7 @@ export class WebPlaybackService implements PlaybackService {
         });
         return;
       }
-      if (this.audio.paused) {
+      if (deck.element.paused) {
         this.update({ status: 'paused', isBuffering: false, error: null });
         return;
       }
@@ -825,8 +1179,8 @@ export class WebPlaybackService implements PlaybackService {
       if (requestId !== this.playbackRequestId || !this.isCurrentTrackLoad(generation)) return;
       if (error instanceof DOMException && error.name === 'AbortError') {
         this.update({
-          status: this.audio.paused ? 'paused' : 'loading',
-          isBuffering: this.audio.paused ? false : this.state.isBuffering,
+          status: deck.element.paused ? 'paused' : 'loading',
+          isBuffering: deck.element.paused ? false : this.state.isBuffering,
           error: null,
         });
         return;
@@ -840,32 +1194,29 @@ export class WebPlaybackService implements PlaybackService {
     }
   }
 
-  private isCurrentTrackLoad(generation: number): boolean {
-    return generation === this.loadGeneration &&
-      this.loadedTrackGeneration === generation &&
-      Boolean(this.loadedTrackId) &&
-      this.loadedTrackId === this.state.currentTrackId;
+  private isCurrentTrackLoad(generation: number, deck = this.activeDeck): boolean {
+    return deck === this.activeDeck &&
+      generation === this.loadGeneration &&
+      deck.loadedGeneration === generation &&
+      Boolean(deck.loadedTrackId) &&
+      deck.loadedTrackId === this.state.currentTrackId;
   }
 
-  private isActiveMediaSource(generation = this.loadGeneration): boolean {
-    if (!this.isCurrentTrackLoad(generation) || !this.activeSourceUrl) return false;
+  private isActiveMediaSource(generation = this.loadGeneration, deck = this.activeDeck): boolean {
+    if (!this.isCurrentTrackLoad(generation, deck) || !deck.activeSourceUrl) return false;
 
-    const elementSource = this.audio.src;
-    const currentSource = this.audio.currentSrc;
-    return elementSource === this.activeSourceUrl &&
-      (!currentSource || currentSource === this.activeSourceUrl);
+    const elementSource = deck.element.src;
+    const currentSource = deck.element.currentSrc;
+    return elementSource === deck.activeSourceUrl &&
+      (!currentSource || currentSource === deck.activeSourceUrl);
   }
 
-  private isActiveMediaReady(generation = this.loadGeneration): boolean {
-    return this.isActiveMediaSource(generation) &&
-      this.mediaMetadataReady &&
-      this.audio.readyState >= 1;
+  private isActiveMediaReady(generation = this.loadGeneration, deck = this.activeDeck): boolean {
+    return this.isActiveMediaSource(generation, deck) &&
+      deck.mediaMetadataReady &&
+      deck.element.readyState >= 1;
   }
 
-  /**
-   * Returns duration from the currently attached audio resource only.
-   * Library/tag duration is deliberately never used for the playback timeline.
-   */
   private getActiveAudioDurationSeconds(): number {
     if (!this.isActiveMediaSource() || this.audio.readyState < 1) return 0;
     const duration = this.audio.duration;
@@ -895,11 +1246,6 @@ export class WebPlaybackService implements PlaybackService {
     return URL.createObjectURL(file);
   }
 
-  private releaseObjectUrl(): void {
-    if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
-    this.objectUrl = undefined;
-  }
-
   private async advance(userInitiated: boolean): Promise<void> {
     if (!this.state.currentTrackId) return;
     const currentIndex = this.state.queueTrackIds.indexOf(this.state.currentTrackId);
@@ -926,6 +1272,7 @@ export class WebPlaybackService implements PlaybackService {
 
   private async stopForSleepTimer(): Promise<void> {
     this.playbackRequestId += 1;
+    this.cancelCrossfade();
     this.audio.pause();
     this.update({ status: 'paused', isBuffering: false });
     this.cancelSleepTimer();
@@ -933,32 +1280,31 @@ export class WebPlaybackService implements PlaybackService {
   }
 
   private async fadeAndStop(seconds: number): Promise<void> {
-    const startVolume = this.audio.volume;
+    const startVolume = this.state.muted ? 0 : this.state.volume;
     const startedAt = Date.now();
     const duration = Math.max(1, seconds * 1000);
     if (this.sleepTimeout) clearTimeout(this.sleepTimeout);
     this.sleepTimeout = undefined;
     this.fadeTicker = setInterval(() => {
       const progress = Math.min(1, (Date.now() - startedAt) / duration);
-      this.audio.volume = startVolume * (1 - progress);
+      this.setMasterAudioLevel(startVolume * (1 - progress));
       if (progress >= 1) {
         if (this.fadeTicker) clearInterval(this.fadeTicker);
         this.fadeTicker = undefined;
         this.playbackRequestId += 1;
         this.audio.pause();
-        this.audio.volume = this.state.volume;
+        this.setMasterAudioLevel(this.state.muted ? 0 : this.state.volume);
         void this.stopForSleepTimer();
       }
     }, 50);
   }
 
-  private onTimeUpdate = (): void => {
-    if (!this.isActiveMediaReady()) return;
-    const currentTime = this.audio.currentTime;
-    const durationMs = this.getActiveAudioDurationSeconds() * 1000;
+  private onTimeUpdate(deck: AudioDeck): void {
+    if (deck !== this.activeDeck || !this.isActiveMediaReady(this.loadGeneration, deck)) return;
+    const currentTime = deck.element.currentTime;
+    const durationSec = this.getActiveAudioDurationSeconds();
+    const durationMs = durationSec * 1000;
 
-    // Never calculate playback progress from track tags or a previous timeline.
-    // Until the active audio resource reports a valid duration, expose no progress.
     if (!durationMs || !Number.isFinite(currentTime) || currentTime < 0) {
       this.update({ positionMs: 0, durationMs: 0, isBuffering: false });
       return;
@@ -971,14 +1317,34 @@ export class WebPlaybackService implements PlaybackService {
       this.lastResumeWrite = Date.now();
       void this.persistResumePosition();
     }
-  };
+
+    if (
+      this.options.crossfadeEnabled &&
+      this.options.crossfadeDurationSeconds > 0 &&
+      !this.crossfadeRun &&
+      !this.crossfadePreparingId &&
+      !this.sleepStopAfterTrack &&
+      this.state.repeatMode !== 'one' &&
+      this.state.status === 'playing' &&
+      !deck.element.paused
+    ) {
+      const remainingSeconds = durationSec - currentTime;
+      const fadeSeconds = this.options.crossfadeDurationSeconds;
+      if (durationSec > fadeSeconds + 3 && remainingSeconds <= fadeSeconds && remainingSeconds > 0.25) {
+        const nextTrackId = this.getNextQueueTrackId();
+        if (nextTrackId && nextTrackId !== this.state.currentTrackId) {
+          void this.beginCrossfade(nextTrackId, remainingSeconds);
+        }
+      }
+    }
+  }
 
   private persistResumePosition(): Promise<void> {
     const id = this.state.currentTrackId;
     if (
       !id ||
       !this.options.resumePositionEnabled ||
-      this.loadedTrackId !== id ||
+      this.activeDeck.loadedTrackId !== id ||
       !this.audio.src
     ) return Promise.resolve();
     return this.persistTrackResumePosition(id, this.audio.currentTime * 1000);
@@ -995,12 +1361,12 @@ export class WebPlaybackService implements PlaybackService {
     return saveTrackResumePosition(trackId, positionMs).catch(() => undefined);
   }
 
-  private onLoadedMetadata = (): void => {
-    if (!this.isActiveMediaSource() || this.audio.readyState < 1) return;
-    this.mediaMetadataReady = true;
+  private onLoadedMetadata(deck: AudioDeck): void {
+    if (deck !== this.activeDeck || !this.isActiveMediaSource(this.loadGeneration, deck) || deck.element.readyState < 1) return;
+    deck.mediaMetadataReady = true;
 
     const durationMs = this.getActiveAudioDurationSeconds() * 1000;
-    const currentTime = this.audio.currentTime;
+    const currentTime = deck.element.currentTime;
     const positionMs = durationMs > 0 && Number.isFinite(currentTime) && currentTime >= 0
       ? Math.min(durationMs, currentTime * 1000)
       : 0;
@@ -1008,14 +1374,12 @@ export class WebPlaybackService implements PlaybackService {
     this.update({
       positionMs,
       durationMs,
-      isBuffering: this.audio.readyState < 3,
+      isBuffering: deck.element.readyState < 3,
     });
 
-    // A saved position is only clamped/applied once the active resource has a
-    // finite, positive duration. durationchange will retry when it becomes valid.
     if (durationMs > 0 && this.pendingResumeMs > 0) this.applyPendingResume();
     this.updateMediaSessionPosition();
-  };
+  }
 
   private applyPendingResume(): void {
     if (!this.isActiveMediaReady()) return;
@@ -1059,64 +1423,68 @@ export class WebPlaybackService implements PlaybackService {
       : undefined;
   }
 
-  private onPlaying = (): void => {
-    if (this.audio.paused || !this.isActiveMediaReady()) return;
+  private onPlaying(deck: AudioDeck): void {
+    if (deck !== this.activeDeck || deck.element.paused || !this.isActiveMediaReady(this.loadGeneration, deck)) return;
     this.update({ status: 'playing', isBuffering: false, error: null });
     if (this.state.currentTrackId && this.listeningSession?.trackId !== this.state.currentTrackId) {
       this.beginListeningSession();
     }
-    const positionMs = this.audio.currentTime * 1000;
+    const positionMs = deck.element.currentTime * 1000;
     this.historySample = Number.isFinite(positionMs) && positionMs >= 0
       ? { positionMs, atMs: monotonicNow() }
       : undefined;
-  };
+  }
 
-  private onPause = (): void => {
-    if (!this.audio.paused || this.audio.ended) return;
+  private onPause(deck: AudioDeck): void {
+    if (deck !== this.activeDeck || !deck.element.paused || deck.element.ended) return;
     if (this.state.status === 'loading') return;
     this.historySample = undefined;
     void this.persistResumePosition();
     void this.persistHistory(false);
     this.update({ status: this.state.currentTrackId ? 'paused' : 'idle', isBuffering: false });
-  };
+  }
 
-  private onWaiting = (): void => {
+  private onWaiting(deck: AudioDeck): void {
+    if (deck !== this.activeDeck) return;
     this.historySample = undefined;
-    if (this.isActiveMediaSource()) this.update({ isBuffering: true });
-  };
-  private onCanPlay = (): void => {
-    if (!this.isActiveMediaReady()) return;
+    if (this.isActiveMediaSource(this.loadGeneration, deck)) this.update({ isBuffering: true });
+  }
+
+  private onCanPlay(deck: AudioDeck): void {
+    if (deck !== this.activeDeck || !this.isActiveMediaReady(this.loadGeneration, deck)) return;
     this.update({
       status: this.state.status === 'loading'
-        ? (this.audio.paused ? 'paused' : 'playing')
+        ? (deck.element.paused ? 'paused' : 'playing')
         : this.state.status,
       isBuffering: false,
     });
-    if (!this.audio.paused && this.state.status === 'playing') {
-      this.historySample = { positionMs: this.audio.currentTime * 1000, atMs: monotonicNow() };
+    if (!deck.element.paused && this.state.status === 'playing') {
+      this.historySample = { positionMs: deck.element.currentTime * 1000, atMs: monotonicNow() };
     }
-  };
+  }
 
-  private onSeeking = (): void => {
+  private onSeeking(deck: AudioDeck): void {
+    if (deck !== this.activeDeck) return;
     this.historySample = undefined;
-  };
+  }
 
-  private onSeeked = (): void => {
+  private onSeeked(deck: AudioDeck): void {
+    if (deck !== this.activeDeck) return;
     if (
       this.state.status === 'playing' &&
-      !this.audio.paused &&
-      !this.audio.seeking &&
-      Number.isFinite(this.audio.currentTime)
+      !deck.element.paused &&
+      !deck.element.seeking &&
+      Number.isFinite(deck.element.currentTime)
     ) {
       if (this.state.currentTrackId && this.listeningSession?.trackId !== this.state.currentTrackId) {
         this.beginListeningSession();
       }
-      this.historySample = { positionMs: this.audio.currentTime * 1000, atMs: monotonicNow() };
+      this.historySample = { positionMs: deck.element.currentTime * 1000, atMs: monotonicNow() };
     }
-  };
+  }
 
-  private onEnded = (): void => {
-    if (!this.audio.ended || !this.isActiveMediaReady()) return;
+  private onEnded(deck: AudioDeck): void {
+    if (deck !== this.activeDeck || !deck.element.ended || !this.isActiveMediaReady(this.loadGeneration, deck)) return;
     this.sampleListeningProgress(true);
     const endedTrackId = this.state.currentTrackId;
     const generation = this.loadGeneration;
@@ -1131,8 +1499,8 @@ export class WebPlaybackService implements PlaybackService {
     }
     if (this.state.repeatMode === 'one' && endedTrackId) {
       void this.persistHistory(true, true);
-      this.audio.currentTime = 0;
-      void this.startPlayback(generation);
+      deck.element.currentTime = 0;
+      void this.startPlayback(generation, false);
       return;
     }
     void this.persistHistory(true, true).then(() => {
@@ -1140,14 +1508,14 @@ export class WebPlaybackService implements PlaybackService {
         return this.advance(false);
       }
     });
-  };
+  }
 
-  private onError = (): void => {
-    if (!this.isActiveMediaSource()) return;
+  private onError(deck: AudioDeck): void {
+    if (deck !== this.activeDeck || !this.isActiveMediaSource(this.loadGeneration, deck)) return;
     this.historySample = undefined;
     void this.persistResumePosition();
     void this.persistHistory(false, true);
-    const mediaError = this.audio.error;
+    const mediaError = deck.element.error;
     if (mediaError?.code === 1) return;
     const message = mediaError?.code === 4
       ? 'This browser cannot decode this audio format or codec.'
@@ -1155,7 +1523,7 @@ export class WebPlaybackService implements PlaybackService {
         ? 'The audio file could not be decoded. The file may be damaged or use an unsupported codec.'
         : 'Audio playback failed. Check that the original file is still available.';
     this.update({ status: 'error', isBuffering: false, error: message });
-  };
+  }
 
   private installMediaSessionHandlers(): void {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;

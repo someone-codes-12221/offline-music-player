@@ -1,19 +1,36 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type TouchEvent } from 'react';
 import {
-  ArrowDown, AudioLines, Clock3, FileText, Heart, ListMusic, Minus, MoreVertical, Pause, Play, Repeat,
-  RotateCcw, Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset, Upload,
-  Volume2, VolumeX, X,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  type ChangeEvent, type CSSProperties, type TouchEvent,
+} from 'react';
+import {
+  ArrowDown, AudioLines, ClipboardPaste, Clock3, FileText, Heart, ListMusic,
+  Maximize2, Minimize2, Minus, MoreVertical, Pause, Play, Plus, Repeat,
+  RotateCcw, Shuffle, SkipBack, SkipForward, SlidersHorizontal, TimerReset,
+  Upload, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
-import { beginPendingArtworkMorph, closeNowPlayingWithMorph, SWIPE_MORPH_CURVE, type MorphCurve } from './artworkMorph';
+import {
+  beginPendingArtworkMorph, closeNowPlayingWithMorph, SWIPE_MORPH_CURVE, type MorphCurve,
+} from './artworkMorph';
 import { ArtworkProgressCanvas } from './ArtworkProgressCanvas';
-import { loadLibrarySnapshot, setTrackFavourite } from '../../services/library/database';
+import {
+  addTrackToPlaylist, createPlaylist, loadLibrarySnapshot, setTrackFavourite,
+} from '../../services/library/database';
 import { usePlayback } from './PlaybackContext';
 import type { LibraryTrack } from '../../types/library';
-import type { RepeatMode, ShuffleMode } from '../../types/music';
+import type { Playlist, RepeatMode, ShuffleMode } from '../../types/music';
 import { DEFAULT_ARTWORK_ACCENT, getArtworkAccent, type ArtworkAccent } from './artworkAccent';
-import { clearCustomTrackLyrics, findActiveLyricIndex, loadTrackLyrics, saveCustomTrackLyrics, type ParsedLyrics } from './lyrics';
+import {
+  deriveAuroraFromAccent, getArtworkAuroraColors, type ArtworkAuroraPalette,
+} from './artworkAurora';
+import {
+  clearCustomTrackLyrics, findActiveLyricIndex, findInstrumentalGap,
+  getCustomTrackLyricsRaw, loadTrackLyrics, saveCustomTrackLyrics, type ParsedLyrics,
+} from './lyrics';
 import { normalizePlaybackProgress } from './playbackProgress';
+import {
+  AddToPlaylistModal, AudioTuningControls, PasteLyricsModal,
+} from './NowPlayingSubpanels';
 
 type PlayerView = 'album' | 'playing' | 'lyrics';
 
@@ -61,6 +78,9 @@ export function NowPlayingScreen() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [showPasteLyrics, setShowPasteLyrics] = useState(false);
+  const [showPlaylistModal, setShowPlaylistModal] = useState(false);
+  const [lyricsZen, setLyricsZen] = useState(false);
   const [loadedLyrics, setLoadedLyrics] = useState<{ trackId: string; parsed: ParsedLyrics | null }>();
   const [userScrollingLyrics, setUserScrollingLyrics] = useState(false);
   const [prevNowPlayingOpen, setPrevNowPlayingOpen] = useState(nowPlayingOpen);
@@ -70,14 +90,22 @@ export function NowPlayingScreen() {
   const [artworkDragX, setArtworkDragX] = useState(0);
   const [isArtworkDragging, setIsArtworkDragging] = useState(false);
   const [trackSlideDir, setTrackSlideDir] = useState<'next' | 'prev' | null>(null);
+  const [scrubState, setScrubState] = useState<{ active: boolean; positionMs: number } | null>(null);
+  const [heartBurstKey, setHeartBurstKey] = useState(0);
+  const [smoothPosMs, setSmoothPosMs] = useState<number | null>(null);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const screenRef = useRef<HTMLElement | null>(null);
   const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
+  const lyricsLinesRef = useRef<HTMLDivElement | null>(null);
+  const interludeRef = useRef<HTMLDivElement | null>(null);
   const lyricLineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const lrcInputRef = useRef<HTMLInputElement | null>(null);
   const userScrollTimerRef = useRef<number | null>(null);
+  const lastArtworkTapRef = useRef<number>(0);
+  const lastLyricsTapRef = useRef<number>(0);
+  const playbackSyncRef = useRef({ positionMs: state.positionMs, syncedAt: 0 });
   const artworkTouchRef = useRef<{
     x: number;
     y: number;
@@ -95,12 +123,16 @@ export function NowPlayingScreen() {
     lockedAxis: 'y' | 'ignore' | null;
     lastDy: number;
   } | null>(null);
+
   const [customMinutes, setCustomMinutes] = useState('30');
   const [fadeSeconds, setFadeSeconds] = useState('0');
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [artworkPalettes, setArtworkPalettes] = useState<Record<string, ArtworkAccent>>({});
+  const [auroraPalettes, setAuroraPalettes] = useState<Record<string, ArtworkAuroraPalette>>({});
   const [favouriteOverrides, setFavouriteOverrides] = useState<Record<string, boolean>>({});
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+
   const favourite = currentTrack
     ? favouriteOverrides[currentTrack.id] ?? Boolean(currentTrack.isFavourite)
     : false;
@@ -108,22 +140,40 @@ export function NowPlayingScreen() {
   const palette = activeArtworkId
     ? artworkPalettes[activeArtworkId] ?? DEFAULT_ARTWORK_ACCENT
     : DEFAULT_ARTWORK_ACCENT;
+  const aurora = activeArtworkId
+    ? auroraPalettes[activeArtworkId] ?? deriveAuroraFromAccent(palette)
+    : deriveAuroraFromAccent(palette);
 
   if (nowPlayingOpen !== prevNowPlayingOpen) {
     setPrevNowPlayingOpen(nowPlayingOpen);
-    if (!nowPlayingOpen) {
+    if (nowPlayingOpen) {
+      setView('playing');
+      setViewSlideDir(null);
+      setLyricsZen(false);
+      setShowMenu(false);
+      setShowQueue(false);
+      setShowAdvanced(false);
+      setShowSleep(false);
+      setShowPasteLyrics(false);
+      setShowPlaylistModal(false);
+    } else {
       setDismissY(0);
       setIsDismissDragging(false);
       setArtworkDragX(0);
       setIsArtworkDragging(false);
       setViewSlideDir(null);
       setTrackSlideDir(null);
+      setLyricsZen(false);
+      setScrubState(null);
+      setSmoothPosMs(null);
     }
   }
 
   if (currentTrack?.id !== prevTrackId) {
     setPrevTrackId(currentTrack?.id);
     setUserScrollingLyrics(false);
+    setScrubState(null);
+    setSmoothPosMs(null);
   }
 
   const lyrics = currentTrack?.id && loadedLyrics?.trackId === currentTrack.id ? loadedLyrics.parsed : null;
@@ -137,13 +187,17 @@ export function NowPlayingScreen() {
     let cancelled = false;
     if (!activeArtworkId) return () => { cancelled = true; };
 
-    // Artwork sampling is deliberately independent of the audio engine and never delays playback.
     void getArtworkAccent(activeArtworkId).then((accent) => {
       if (cancelled) return;
       setArtworkPalettes((previous) => (
-        previous[activeArtworkId]
-          ? previous
-          : { ...previous, [activeArtworkId]: accent }
+        previous[activeArtworkId] ? previous : { ...previous, [activeArtworkId]: accent }
+      ));
+    }).catch(() => undefined);
+
+    void getArtworkAuroraColors(activeArtworkId).then((colors) => {
+      if (cancelled) return;
+      setAuroraPalettes((previous) => (
+        previous[activeArtworkId] ? previous : { ...previous, [activeArtworkId]: colors }
       ));
     }).catch(() => undefined);
 
@@ -154,9 +208,15 @@ export function NowPlayingScreen() {
     if (!nowPlayingOpen) return undefined;
     let active = true;
     void loadLibrarySnapshot().then((snapshot) => {
-      if (active) setLibraryTracks(snapshot.tracks);
+      if (active) {
+        setLibraryTracks(snapshot.tracks);
+        setPlaylists(snapshot.playlists);
+      }
     }).catch(() => {
-      if (active) setLibraryTracks([]);
+      if (active) {
+        setLibraryTracks([]);
+        setPlaylists([]);
+      }
     });
     return () => { active = false; };
   }, [nowPlayingOpen]);
@@ -178,6 +238,11 @@ export function NowPlayingScreen() {
     });
     return () => { active = false; };
   }, [nowPlayingOpen, currentTrack?.id]);
+
+  // Keep smooth playback clock snapshot updated outside render.
+  useEffect(() => {
+    playbackSyncRef.current = { positionMs: state.positionMs, syncedAt: performance.now() };
+  }, [state.positionMs, state.currentTrackId]);
 
   const queueIndex = state.currentTrackId ? state.queueTrackIds.indexOf(state.currentTrackId) : -1;
   const upcomingIds = useMemo(
@@ -205,23 +270,90 @@ export function NowPlayingScreen() {
   const timelineDurationMs = timelineMatchesTrack && Number.isFinite(state.durationMs)
     ? Math.max(0, state.durationMs)
     : 0;
-  const timelinePositionMs = timelineMatchesTrack && timelineDurationMs > 0 && Number.isFinite(state.positionMs)
+  const basePositionMs = timelineMatchesTrack && timelineDurationMs > 0 && Number.isFinite(state.positionMs)
     ? Math.min(timelineDurationMs, Math.max(0, state.positionMs))
     : 0;
+  const timelinePositionMs = scrubState?.active
+    ? Math.min(timelineDurationMs, Math.max(0, scrubState.positionMs))
+    : basePositionMs;
+  const liveLyricPositionMs = view === 'lyrics' && state.status === 'playing' && smoothPosMs !== null && !scrubState?.active && timelineMatchesTrack
+    ? Math.min(timelineDurationMs, Math.max(0, smoothPosMs))
+    : timelinePositionMs;
+
   const normalizedProgress = normalizePlaybackProgress(timelinePositionMs, timelineDurationMs);
   const progress = normalizedProgress * ARTWORK_PROGRESS_MAX;
 
   const activeLyricIndex = useMemo(
-    () => (lyrics?.synced ? findActiveLyricIndex(lyrics.lines, timelinePositionMs) : -1),
-    [lyrics, timelinePositionMs],
+    () => (lyrics?.synced ? findActiveLyricIndex(lyrics.lines, liveLyricPositionMs) : -1),
+    [lyrics, liveLyricPositionMs],
   );
+  const instrumentalGap = useMemo(
+    () => (lyrics?.synced ? findInstrumentalGap(lyrics.lines, liveLyricPositionMs, timelineDurationMs) : null),
+    [lyrics, liveLyricPositionMs, timelineDurationMs],
+  );
+
+  // Smooth 60fps clock & audio-reactive lyric breath while viewing playing synced lyrics.
+  useEffect(() => {
+    if (!nowPlayingOpen || view !== 'lyrics' || state.status !== 'playing' || !lyrics?.synced) {
+      return undefined;
+    }
+
+    let rafId = 0;
+    let lastWordSync = 0;
+    const rate = state.playbackRate || 1;
+    const hasWordTiming = lyrics.lines.some((line) => Boolean(line.words?.length));
+
+    const tick = (now: number) => {
+      const elapsed = Math.max(0, now - playbackSyncRef.current.syncedAt);
+      const interpolated = Math.min(
+        timelineDurationMs || Number.POSITIVE_INFINITY,
+        playbackSyncRef.current.positionMs + elapsed * rate,
+      );
+
+      const linesEl = lyricsLinesRef.current;
+      if (linesEl) {
+        const energy = service.getAudioEnergy?.() ?? 0;
+        linesEl.style.setProperty('--lyric-energy', energy.toFixed(3));
+
+        const idx = findActiveLyricIndex(lyrics.lines, interpolated);
+        if (idx >= 0) {
+          const line = lyrics.lines[idx];
+          const next = lyrics.lines[idx + 1];
+          const start = line?.timeMs ?? interpolated;
+          const end = next?.timeMs ?? (timelineDurationMs > start ? timelineDurationMs : start + 4000);
+          const span = Math.max(300, end - start);
+          const pct = Math.max(0, Math.min(100, ((interpolated - start) / span) * 100));
+          linesEl.style.setProperty('--lyric-line-progress', pct.toFixed(1) + '%');
+        } else {
+          linesEl.style.setProperty('--lyric-line-progress', '0%');
+        }
+      }
+
+      const gapEl = interludeRef.current;
+      if (gapEl) {
+        const gap = findInstrumentalGap(lyrics.lines, interpolated, timelineDurationMs);
+        gapEl.style.setProperty('--gap-progress', (gap?.progress ?? 0).toFixed(3));
+      }
+
+      // Sync React timestamp every ~90ms for word highlighting & upcoming gaps.
+      if (now - lastWordSync >= (hasWordTiming ? 75 : 120)) {
+        lastWordSync = now;
+        setSmoothPosMs(interpolated);
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [nowPlayingOpen, view, state.status, state.playbackRate, lyrics, timelineDurationMs, service]);
 
   useEffect(() => {
     if (view !== 'lyrics' || activeLyricIndex < 0 || userScrollingLyrics) return;
     const container = lyricsScrollRef.current;
     const row = lyricLineRefs.current[activeLyricIndex];
     if (!container || !row) return;
-    const targetTop = Math.max(0, row.offsetTop - container.clientHeight * 0.4 + row.offsetHeight / 2);
+    const targetTop = Math.max(0, row.offsetTop - container.clientHeight * 0.36 + row.offsetHeight / 2);
     container.scrollTo?.({ top: targetTop, behavior: 'smooth' });
   }, [view, activeLyricIndex, userScrollingLyrics]);
 
@@ -261,23 +393,28 @@ export function NowPlayingScreen() {
     '--player-artwork-accent-saturation': palette.saturation + '%',
     '--player-artwork-clip-path': 'url(#' + artworkClipId + ')',
     '--player-artwork-glow': 'hsl(' + palette.hue + ' ' + palette.saturation + '% 48% / 0.16)',
+    '--aurora-1': aurora.blobA,
+    '--aurora-2': aurora.blobB,
+    '--aurora-3': aurora.blobC,
     '--timeline-progress': progress + '%',
   } as CSSProperties;
   const albumName = currentTrack.album || 'Unknown Album';
   const albumArtist = currentTrack.albumArtist || currentTrack.artist || 'Unknown Artist';
 
-  const toggleFavourite = async () => {
-    const next = !favourite;
+  const toggleFavourite = async (targetState?: boolean) => {
+    const next = targetState ?? !favourite;
     setFavouriteOverrides((previous) => ({ ...previous, [currentTrack.id]: next }));
     await setTrackFavourite(currentTrack.id, next);
     service.setLibraryTracks([{ ...currentTrack, isFavourite: next }]);
   };
+
   const startCountdown = () => {
     service.startSleepTimer({
       minutes: Number(customMinutes) || 30,
       fadeSeconds: Number(fadeSeconds) || 0,
     });
   };
+
   const timerLabel = state.sleepTimerMode === 'track-end'
     ? 'Ends after this track'
     : state.sleepTimerMode === 'countdown'
@@ -289,6 +426,7 @@ export function NowPlayingScreen() {
       setViewSlideDir(VIEW_ORDER[nextView] > VIEW_ORDER[view] ? 'right' : 'left');
       setView(nextView);
     }
+    setLyricsZen(false);
     setShowMenu(false);
     setShowAdvanced(false);
     setShowQueue(false);
@@ -313,13 +451,17 @@ export function NowPlayingScreen() {
     );
   };
 
+  const applySavedLyrics = (rawText: string): ParsedLyrics | null => {
+    const saved = saveCustomTrackLyrics(currentTrack.id, rawText);
+    if (saved) setLoadedLyrics({ trackId: currentTrack.id, parsed: saved });
+    return saved;
+  };
+
   const handleLrcUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const text = await file.text();
-    const saved = saveCustomTrackLyrics(currentTrack.id, text);
-    if (saved) setLoadedLyrics({ trackId: currentTrack.id, parsed: saved });
+    applySavedLyrics(await file.text());
   };
 
   const pauseLyricsAutoScroll = () => {
@@ -371,7 +513,20 @@ export function NowPlayingScreen() {
   const handleArtworkTouchEnd = () => {
     const swipe = artworkTouchRef.current;
     artworkTouchRef.current = null;
-    if (!swipe || swipe.lockedAxis !== 'x') {
+    if (!swipe) return;
+
+    if (swipe.lockedAxis !== 'x') {
+      const elapsedMs = performance.now() - swipe.startedAt;
+      if (elapsedMs < 260 && !swipe.lockedAxis) {
+        const now = performance.now();
+        if (now - lastArtworkTapRef.current < 310) {
+          lastArtworkTapRef.current = 0;
+          setHeartBurstKey((k) => k + 1);
+          void toggleFavourite(!favourite);
+        } else {
+          lastArtworkTapRef.current = now;
+        }
+      }
       setIsArtworkDragging(false);
       setArtworkDragX(0);
       return;
@@ -387,6 +542,22 @@ export function NowPlayingScreen() {
 
     if (shouldSkip) {
       skipTrack(dx < 0 ? 'next' : 'prev', dx > 0);
+    }
+  };
+
+  const handleArtworkDoubleClick = () => {
+    setHeartBurstKey((k) => k + 1);
+    void toggleFavourite(!favourite);
+  };
+
+  const handleLyricsStageTouchEnd = () => {
+    if (userScrollingLyrics) return;
+    const now = performance.now();
+    if (now - lastLyricsTapRef.current < 300) {
+      lastLyricsTapRef.current = 0;
+      setLyricsZen((value) => !value);
+    } else {
+      lastLyricsTapRef.current = now;
     }
   };
 
@@ -509,6 +680,13 @@ export function NowPlayingScreen() {
     setShowSleep(false);
     setShowQueue((value) => !value);
   };
+  const openPlaylistPicker = () => {
+    setShowMenu(false);
+    setShowAdvanced(false);
+    setShowSleep(false);
+    setShowQueue(false);
+    setShowPlaylistModal(true);
+  };
   const playAlbumTrack = (track: LibraryTrack) => {
     setShowMenu(false);
     setShowQueue(false);
@@ -516,11 +694,48 @@ export function NowPlayingScreen() {
     void service.playContext(albumTracks, track.id);
   };
 
+  const renderTimelineSlider = (sliderValue: number) => (
+    <div className={'np-playing-timeline' + (scrubState?.active ? ' is-scrubbing' : '')}>
+      {scrubState?.active ? (
+        <span className="np-timeline-tooltip" aria-hidden="true">
+          {formatPlaybackTime(timelinePositionMs, timelineDurationMs)}
+        </span>
+      ) : null}
+      <input
+        type="range"
+        min="0"
+        max={Math.max(timelineDurationMs, 1)}
+        step="250"
+        value={sliderValue}
+        aria-label="Track position"
+        aria-valuetext={formatPlaybackTime(timelinePositionMs, timelineDurationMs) + ' of ' + formatPlaybackTime(timelineDurationMs, timelineDurationMs)}
+        disabled={timelineDurationMs <= 0 || state.status === 'loading'}
+        onPointerDown={() => setScrubState({ active: true, positionMs: timelinePositionMs })}
+        onChange={(event) => {
+          const nextMs = Number(event.target.value);
+          if (scrubState?.active) setScrubState({ active: true, positionMs: nextMs });
+          void service.seek(nextMs);
+        }}
+        onPointerUp={() => setScrubState(null)}
+        onPointerCancel={() => setScrubState(null)}
+        onTouchEnd={() => setScrubState(null)}
+      />
+      <div>
+        <span>{formatPlaybackTime(timelinePositionMs, timelineDurationMs)}</span>
+        <span>{formatPlaybackTime(timelineDurationMs, timelineDurationMs)}</span>
+      </div>
+    </div>
+  );
+
   return (
     <div className="now-playing-overlay" style={overlayStyle} role="presentation">
       <section
         ref={screenRef}
-        className={'now-playing-screen' + (isDismissDragging ? ' is-dismiss-dragging' : '')}
+        className={
+          'now-playing-screen' +
+          (isDismissDragging ? ' is-dismiss-dragging' : '') +
+          (lyricsZen && view === 'lyrics' ? ' is-lyrics-zen' : '')
+        }
         style={screenDragStyle}
         role="dialog"
         aria-modal="true"
@@ -539,6 +754,12 @@ export function NowPlayingScreen() {
           onChange={(event) => void handleLrcUpload(event)}
         />
         <div className="now-playing-screen__glow" aria-hidden="true" />
+        <div className={'np-aurora' + (state.status === 'playing' ? ' is-playing' : '')} aria-hidden="true">
+          <span className="np-aurora__blob np-aurora__blob--1" />
+          <span className="np-aurora__blob np-aurora__blob--2" />
+          <span className="np-aurora__blob np-aurora__blob--3" />
+        </div>
+
         <header className="now-playing-header">
           <button
             type="button"
@@ -601,6 +822,14 @@ export function NowPlayingScreen() {
                   <ListMusic size={16} />
                   <span>Queue</span>
                   <small>{upcoming.length}</small>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={openPlaylistPicker}
+                >
+                  <Plus size={16} />
+                  <span>Add to playlist</span>
                 </button>
                 <button
                   type="button"
@@ -755,7 +984,7 @@ export function NowPlayingScreen() {
                           setLoadedLyrics({ trackId: currentTrack.id, parsed });
                         });
                       }}
-                      title="Remove custom .lrc file"
+                      title="Remove custom lyrics"
                     >
                       <X size={13} /> Clear
                     </button>
@@ -763,12 +992,37 @@ export function NowPlayingScreen() {
                   <button
                     type="button"
                     className="np-lyrics-pill"
+                    onClick={() => setShowPasteLyrics(true)}
+                  >
+                    <ClipboardPaste size={13} /> Paste
+                  </button>
+                  <button
+                    type="button"
+                    className="np-lyrics-pill"
                     onClick={() => lrcInputRef.current?.click()}
                   >
-                    <Upload size={13} /> {lyrics ? 'Replace .lrc' : 'Load .lrc'}
+                    <Upload size={13} /> .lrc
+                  </button>
+                  <button
+                    type="button"
+                    className="np-lyrics-pill np-lyrics-pill--icon"
+                    aria-label={lyricsZen ? 'Exit zen lyrics' : 'Zen lyrics mode'}
+                    onClick={() => setLyricsZen((value) => !value)}
+                  >
+                    {lyricsZen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
                   </button>
                 </div>
               </div>
+
+              {lyricsZen ? (
+                <button
+                  type="button"
+                  className="np-lyrics-zen-exit"
+                  onClick={() => setLyricsZen(false)}
+                >
+                  <Minimize2 size={12} /> Show controls
+                </button>
+              ) : null}
 
               {userScrollingLyrics && lyrics?.synced && activeLyricIndex >= 0 ? (
                 <button
@@ -785,6 +1039,8 @@ export function NowPlayingScreen() {
                 className="np-lyrics-scroll"
                 onWheel={pauseLyricsAutoScroll}
                 onTouchMove={pauseLyricsAutoScroll}
+                onDoubleClick={() => setLyricsZen((value) => !value)}
+                onTouchEnd={handleLyricsStageTouchEnd}
               >
                 {lyricsLoading ? (
                   <div className="np-lyrics-empty">
@@ -792,31 +1048,69 @@ export function NowPlayingScreen() {
                     <p>Checking for lyrics…</p>
                   </div>
                 ) : lyrics?.lines.length ? (
-                  <div className={'np-lyrics-lines' + (lyrics.synced ? ' is-synced' : '')}>
+                  <div
+                    ref={lyricsLinesRef}
+                    className={'np-lyrics-lines' + (lyrics.synced ? ' is-synced' : '')}
+                  >
                     {lyrics.lines.map((line, index) => {
-                      const isActive = index === activeLyricIndex;
-                      const isPast = lyrics.synced && activeLyricIndex > index;
-                      if (lyrics.synced && typeof line.timeMs === 'number') {
-                        const lineTimeMs = line.timeMs;
-                        return (
-                          <button
-                            key={index + '-' + lineTimeMs}
-                            ref={(el) => { lyricLineRefs.current[index] = el; }}
-                            type="button"
-                            className={'np-lyric-line' + (isActive ? ' is-active' : isPast ? ' is-past' : '')}
-                            onClick={() => {
-                              setUserScrollingLyrics(false);
-                              void service.seek(lineTimeMs);
-                            }}
-                          >
-                            {line.text}
-                          </button>
-                        );
-                      }
-                      return (
+                      const isActive = index === activeLyricIndex && !instrumentalGap;
+                      const isPast = lyrics.synced && (activeLyricIndex > index || (activeLyricIndex === index && Boolean(instrumentalGap)));
+                      const distance = activeLyricIndex >= 0 ? Math.abs(index - activeLyricIndex) : 0;
+                      const distanceClass = activeLyricIndex < 0
+                        ? ''
+                        : distance === 1
+                          ? ' is-near'
+                          : distance >= 2
+                            ? ' is-far'
+                            : '';
+
+                      const showInterludeHere = instrumentalGap?.beforeLineIndex === index;
+
+                      const lineButton = lyrics.synced && typeof line.timeMs === 'number' ? (
+                        <button
+                          key={index + '-' + line.timeMs}
+                          ref={(el) => { lyricLineRefs.current[index] = el; }}
+                          type="button"
+                          className={'np-lyric-line' + (isActive ? ' is-active' : isPast ? ' is-past' : '') + distanceClass}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setUserScrollingLyrics(false);
+                            void service.seek(line.timeMs!);
+                          }}
+                        >
+                          {line.words?.length ? (
+                            <span className="np-lyric-line__words">
+                              {line.words.map((word, wIndex) => {
+                                const lit = isActive && liveLyricPositionMs + 140 >= word.timeMs;
+                                return (
+                                  <span key={wIndex} className={lit ? 'is-word-lit' : ''}>
+                                    {word.text}{' '}
+                                  </span>
+                                );
+                              })}
+                            </span>
+                          ) : (
+                            <span className="np-lyric-line__text">{line.text}</span>
+                          )}
+                        </button>
+                      ) : (
                         <p key={index} className="np-lyric-line np-lyric-line--plain">
                           {line.text}
                         </p>
+                      );
+
+                      if (!showInterludeHere) return lineButton;
+                      return (
+                        <div key={'wrap-' + index} className="np-lyric-segment">
+                          <div
+                            ref={interludeRef}
+                            className="np-lyric-interlude"
+                            aria-label="Instrumental interlude"
+                          >
+                            <span /><span /><span />
+                          </div>
+                          {lineButton}
+                        </div>
                       );
                     })}
                   </div>
@@ -824,28 +1118,21 @@ export function NowPlayingScreen() {
                   <div className="np-lyrics-empty">
                     <FileText size={28} strokeWidth={1.4} />
                     <h3>No lyrics found</h3>
-                    <p>This track doesn’t have embedded or sibling `.lrc` lyrics yet. Load a local `.lrc` file anytime.</p>
-                    <button type="button" className="np-lyrics-upload-btn" onClick={() => lrcInputRef.current?.click()}>
-                      <Upload size={15} /> Choose .lrc or .txt file
-                    </button>
+                    <p>Paste synced lyrics (like from Lyricsify) or choose an `.lrc` / `.txt` file.</p>
+                    <div className="np-lyrics-empty__actions">
+                      <button type="button" className="np-lyrics-upload-btn" onClick={() => setShowPasteLyrics(true)}>
+                        <ClipboardPaste size={15} /> Paste lyrics
+                      </button>
+                      <button type="button" className="np-lyrics-upload-btn" onClick={() => lrcInputRef.current?.click()}>
+                        <Upload size={15} /> Choose file
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
 
               <div className="np-lyrics-controls" aria-label="Compact playback controls">
-                <div className="np-playing-timeline">
-                  <input
-                    type="range"
-                    min="0"
-                    max={Math.max(timelineDurationMs, 1)}
-                    step="250"
-                    value={timelinePositionMs}
-                    aria-label="Track position"
-                    disabled={timelineDurationMs <= 0 || state.status === 'loading'}
-                    onChange={(event) => void service.seek(Number(event.target.value))}
-                  />
-                  <div><span>{formatPlaybackTime(timelinePositionMs, timelineDurationMs)}</span><span>{formatPlaybackTime(timelineDurationMs, timelineDurationMs)}</span></div>
-                </div>
+                {renderTimelineSlider(timelinePositionMs)}
                 <div className="np-lyrics-controls__buttons">
                   <button type="button" className="playback-icon-button playback-skip" aria-label="Previous track" onClick={() => skipTrack('prev')}>
                     <SkipBack size={22} fill="currentColor" />
@@ -882,6 +1169,7 @@ export function NowPlayingScreen() {
                       }
                     : undefined
                 }
+                onDoubleClick={handleArtworkDoubleClick}
                 onTouchStart={handleArtworkTouchStart}
                 onTouchMove={handleArtworkTouchMove}
                 onTouchEnd={handleArtworkTouchEnd}
@@ -893,6 +1181,11 @@ export function NowPlayingScreen() {
                   className="np-playing-artwork"
                 />
                 <div className="np-playing-artwork__shade" aria-hidden="true" />
+                {heartBurstKey > 0 ? (
+                  <span key={heartBurstKey} className="np-heart-burst" aria-hidden="true">
+                    <Heart size={54} fill={favourite ? 'currentColor' : 'none'} />
+                  </span>
+                ) : null}
                 <svg
                   className="np-playing-artwork-defs"
                   viewBox="0 0 360 360"
@@ -944,20 +1237,7 @@ export function NowPlayingScreen() {
                 </button>
               </div>
 
-              <div className="np-playing-timeline">
-                <input
-                  type="range"
-                  min="0"
-                  max={Math.max(timelineDurationMs, 1)}
-                  step="250"
-                  value={timelinePositionMs}
-                  aria-label="Track position"
-                  aria-valuetext={formatPlaybackTime(timelinePositionMs, timelineDurationMs) + ' of ' + formatPlaybackTime(timelineDurationMs, timelineDurationMs)}
-                  disabled={timelineDurationMs <= 0 || state.status === 'loading'}
-                  onChange={(event) => void service.seek(Number(event.target.value))}
-                />
-                <div><span>{formatPlaybackTime(timelinePositionMs, timelineDurationMs)}</span><span>{formatPlaybackTime(timelineDurationMs, timelineDurationMs)}</span></div>
-              </div>
+              {renderTimelineSlider(timelinePositionMs)}
 
               <div className="np-playing-controls">
                 <button
@@ -1046,6 +1326,12 @@ export function NowPlayingScreen() {
                   onChange={(event) => service.setVolume(Number(event.target.value))}
                 />
               </div>
+
+              <AudioTuningControls
+                options={options}
+                onUpdateOptions={(patch) => service.updateOptions(patch)}
+              />
+
               <div className="playback-tool-row playback-sleep-row">
                 <span>{timerLabel}</span>
                 <button type="button" onClick={() => setShowSleep((value) => !value)} aria-expanded={showSleep}>
@@ -1107,7 +1393,7 @@ export function NowPlayingScreen() {
                 Remember position for each track
               </label>
               <p className="playback-limits-note">
-                Crossfade is unavailable in the browser engine. Gapless playback cannot be guaranteed.
+                Dual-deck crossfade blends outgoing and incoming local tracks smoothly.
               </p>
             </section>
           ) : null}
@@ -1174,6 +1460,33 @@ export function NowPlayingScreen() {
             </section>
           ) : null}
         </div>
+
+        {showPasteLyrics ? (
+          <PasteLyricsModal
+            trackTitle={currentTrack.title}
+            initialText={getCustomTrackLyricsRaw(currentTrack.id)}
+            onClose={() => setShowPasteLyrics(false)}
+            onSave={applySavedLyrics}
+          />
+        ) : null}
+
+        {showPlaylistModal ? (
+          <AddToPlaylistModal
+            track={currentTrack}
+            playlists={playlists}
+            onClose={() => setShowPlaylistModal(false)}
+            onAddToPlaylist={async (playlistId) => {
+              await addTrackToPlaylist(playlistId, currentTrack.id);
+              const snapshot = await loadLibrarySnapshot();
+              setPlaylists(snapshot.playlists);
+            }}
+            onCreatePlaylist={async (name) => {
+              await createPlaylist(name, [currentTrack.id]);
+              const snapshot = await loadLibrarySnapshot();
+              setPlaylists(snapshot.playlists);
+            }}
+          />
+        ) : null}
       </section>
     </div>
   );

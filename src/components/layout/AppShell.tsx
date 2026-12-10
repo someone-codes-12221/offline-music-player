@@ -110,7 +110,7 @@ export function AppShell() {
   const handleContentTouchStart = (event: TouchEvent<HTMLElement>) => {
     if (event.touches.length !== 1 || transitionPhase === 'out') return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('input, textarea, select, [draggable="true"], .recent-carousel')) {
+    if (target?.closest('input, textarea, select, [draggable="true"], .recent-carousel, [data-swipe-song-row="true"]')) {
       swipeTouchRef.current = null;
       return;
     }

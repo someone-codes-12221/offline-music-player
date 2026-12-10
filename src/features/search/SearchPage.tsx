@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { Disc3, Mic2, Music2, Search, X } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Disc3, Mic2, Music2, Play, Search, X } from 'lucide-react';
 import { Artwork } from '../../components/common/Artwork';
-import type { LibrarySnapshot } from '../../types/library';
+import type { LibrarySnapshot, LibraryTrack } from '../../types/library';
 import { loadLibrarySnapshot, saveRecentSearch } from '../../services/library/database';
 import { searchLibrary } from '../../services/library/search';
+import { useOptionalPlayback } from '../playback/PlaybackContext';
 
 function resultIcon(type: string) {
   if (type === 'album') return Disc3;
@@ -12,13 +13,9 @@ function resultIcon(type: string) {
   return Music2;
 }
 
-function resultCategory(type: string): string {
-  if (type === 'album') return 'albums';
-  if (type === 'artist') return 'artists';
-  return 'songs';
-}
-
 export function SearchPage() {
+  const playback = useOptionalPlayback();
+  const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
   const [library, setLibrary] = useState<LibrarySnapshot>();
   const [loading, setLoading] = useState(true);
@@ -49,6 +46,19 @@ export function SearchPage() {
     } catch {
       setSearchError('This search could not be saved to recent searches.');
     }
+  };
+
+  const playMatchedTrack = (trackId: string) => {
+    if (!library || !playback) {
+      navigate('/library?type=songs');
+      return;
+    }
+    const trackMatches = searchResults
+      .filter((entry) => entry.type === 'track')
+      .map((entry) => library.tracks.find((track) => track.id === entry.id))
+      .filter((track): track is LibraryTrack => Boolean(track));
+    const targetList = trackMatches.length ? trackMatches : library.tracks;
+    void playback.playContext(targetList, trackId).catch(() => undefined);
   };
 
   return (
@@ -89,9 +99,27 @@ export function SearchPage() {
         {searchQuery.trim() ? (
           <div className="header-panel__results">
             {searchResults.length ? searchResults.map((item) => {
+              if (item.type === 'track') {
+                return (
+                  <button
+                    type="button"
+                    key={item.type + item.id}
+                    className="header-panel__result-btn"
+                    onClick={() => playMatchedTrack(item.id)}
+                  >
+                    <Artwork artworkId={item.artworkId} alt="" className="header-panel__result-art" />
+                    <span><strong>{item.title}</strong><small>TRACK · {item.subtitle}</small></span>
+                    <Play size={15} fill="currentColor" aria-hidden="true" />
+                  </button>
+                );
+              }
               const Icon = resultIcon(item.type);
+              const category = item.type === 'album' ? 'albums' : 'artists';
               return (
-                <Link key={item.type + item.id} to={'/library?type=' + resultCategory(item.type)}>
+                <Link
+                  key={item.type + item.id}
+                  to={'/library?type=' + category + '&open=' + encodeURIComponent(item.id)}
+                >
                   <Artwork artworkId={item.artworkId} alt="" className="header-panel__result-art" />
                   <span><strong>{item.title}</strong><small>{item.type.toUpperCase()} · {item.subtitle}</small></span>
                   <Icon size={15} aria-hidden="true" />

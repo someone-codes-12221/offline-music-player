@@ -1,8 +1,14 @@
 import { getFolders, getStoredAudioSource } from '../../services/library/database';
 
+export interface LyricWord {
+  readonly text: string;
+  readonly timeMs: number;
+}
+
 export interface LyricLine {
   readonly text: string;
   readonly timeMs?: number;
+  readonly words?: readonly LyricWord[];
 }
 
 export interface ParsedLyrics {
@@ -11,10 +17,20 @@ export interface ParsedLyrics {
   readonly source: 'custom' | 'sidecar' | 'embedded';
 }
 
+export interface InstrumentalGap {
+  /** Index of the upcoming lyric line after this instrumental break (0 = intro). */
+  readonly beforeLineIndex: number;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly progress: number;
+}
+
 const CUSTOM_LYRICS_PREFIX = 'offline-music-player:lyrics:';
 const TIMESTAMP_TAG_PATTERN = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+const WORD_TIMESTAMP_PATTERN = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/g;
 const OFFSET_TAG_PATTERN = /^\[offset:\s*([+-]?\d+)\s*\]$/i;
 const METADATA_TAG_PATTERN = /^\[[a-zA-Z]{1,12}:[^\]]*\]$/;
+const INSTRUMENTAL_MIN_GAP_MS = 5000;
 
 const lyricsMemoryCache = new Map<string, ParsedLyrics | null>();
 
@@ -35,12 +51,49 @@ function toMilliseconds(minutesText: string, secondsText: string, fractionText?:
   return minutes * 60_000 + seconds * 1000 + fractionMs;
 }
 
+function parseWordTimedText(rawLineText: string, lineStartMs: number, offsetMs: number): {
+  text: string;
+  words?: LyricWord[];
+} {
+  WORD_TIMESTAMP_PATTERN.lastIndex = 0;
+  const wordMatches = Array.from(rawLineText.matchAll(WORD_TIMESTAMP_PATTERN));
+  if (!wordMatches.length) {
+    return { text: rawLineText.trim() };
+  }
+
+  const words: LyricWord[] = [];
+  let cursor = 0;
+  let currentWordTime = lineStartMs;
+
+  for (const match of wordMatches) {
+    const matchIndex = match.index ?? 0;
+    const chunk = rawLineText.slice(cursor, matchIndex).replace(/\s+/g, ' ').trim();
+    if (chunk) {
+      words.push({ text: chunk, timeMs: currentWordTime });
+    }
+    const nextMs = Math.max(0, toMilliseconds(match[1] ?? '0', match[2] ?? '0', match[3]) - offsetMs);
+    currentWordTime = nextMs;
+    cursor = matchIndex + match[0].length;
+  }
+
+  const tail = rawLineText.slice(cursor).replace(/\s+/g, ' ').trim();
+  if (tail) {
+    words.push({ text: tail, timeMs: currentWordTime });
+  }
+
+  const plainText = rawLineText.replace(WORD_TIMESTAMP_PATTERN, '').replace(/\s+/g, ' ').trim();
+  return {
+    text: plainText,
+    words: words.length > 0 ? words : undefined,
+  };
+}
+
 export function parseLrcText(raw: string, source: ParsedLyrics['source'] = 'embedded'): ParsedLyrics | null {
   const normalized = raw.replace(/\r\n?/g, '\n').trim();
   if (!normalized) return null;
 
   let offsetMs = 0;
-  const timedLines: Array<{ timeMs: number; text: string }> = [];
+  const timedLines: Array<{ timeMs: number; text: string; words?: LyricWord[] }> = [];
   const plainLines: string[] = [];
 
   for (const rawLine of normalized.split('\n')) {
@@ -56,11 +109,16 @@ export function parseLrcText(raw: string, source: ParsedLyrics['source'] = 'embe
     TIMESTAMP_TAG_PATTERN.lastIndex = 0;
     const matches = Array.from(trimmed.matchAll(TIMESTAMP_TAG_PATTERN));
     if (matches.length > 0) {
-      const text = trimmed.replace(TIMESTAMP_TAG_PATTERN, '').trim();
+      const strippedLine = trimmed.replace(TIMESTAMP_TAG_PATTERN, '').trim();
       for (const match of matches) {
         const baseMs = toMilliseconds(match[1] ?? '0', match[2] ?? '0', match[3]);
         const timeMs = Math.max(0, baseMs - offsetMs);
-        timedLines.push({ timeMs, text: text || '···' });
+        const parsedWords = parseWordTimedText(strippedLine, timeMs, offsetMs);
+        timedLines.push({
+          timeMs,
+          text: parsedWords.text || '···',
+          words: parsedWords.words,
+        });
       }
       continue;
     }
@@ -71,7 +129,6 @@ export function parseLrcText(raw: string, source: ParsedLyrics['source'] = 'embe
 
   if (timedLines.length > 0) {
     timedLines.sort((a, b) => a.timeMs - b.timeMs);
-    // Drop leading/trailing filler dots if adjacent to empty lines
     return {
       synced: true,
       lines: timedLines,
@@ -103,6 +160,46 @@ export function findActiveLyricIndex(lines: readonly LyricLine[], positionMs: nu
   return active;
 }
 
+export function findInstrumentalGap(lines: readonly LyricLine[], positionMs: number, trackDurationMs: number): InstrumentalGap | null {
+  if (!lines.length || !Number.isFinite(positionMs)) return null;
+  const firstTime = lines[0]?.timeMs;
+  if (typeof firstTime === 'number' && firstTime >= INSTRUMENTAL_MIN_GAP_MS && positionMs < firstTime) {
+    return {
+      beforeLineIndex: 0,
+      startMs: 0,
+      endMs: firstTime,
+      progress: Math.max(0, Math.min(1, positionMs / Math.max(1, firstTime))),
+    };
+  }
+
+  const activeIndex = findActiveLyricIndex(lines, positionMs);
+  if (activeIndex < 0) return null;
+
+  const currentLine = lines[activeIndex];
+  const nextLine = lines[activeIndex + 1];
+  if (typeof currentLine?.timeMs !== 'number' || typeof nextLine?.timeMs !== 'number') {
+    return null;
+  }
+
+  const gapDuration = nextLine.timeMs - currentLine.timeMs;
+  if (gapDuration < INSTRUMENTAL_MIN_GAP_MS) return null;
+
+  // Allow the vocal line ~2.6s to be read cleanly before entering interlude dots.
+  const holdMs = Math.min(2600, gapDuration * 0.35);
+  const gapStartMs = currentLine.timeMs + holdMs;
+  if (positionMs < gapStartMs || positionMs >= nextLine.timeMs) return null;
+
+  const usableDuration = Math.max(1, nextLine.timeMs - gapStartMs);
+  if (trackDurationMs > 0 && nextLine.timeMs > trackDurationMs + 1500) return null;
+
+  return {
+    beforeLineIndex: activeIndex + 1,
+    startMs: gapStartMs,
+    endMs: nextLine.timeMs,
+    progress: Math.max(0, Math.min(1, (positionMs - gapStartMs) / usableDuration)),
+  };
+}
+
 function readCustomLyrics(trackId: string): ParsedLyrics | null {
   try {
     const stored = globalThis.localStorage?.getItem(CUSTOM_LYRICS_PREFIX + trackId);
@@ -110,6 +207,14 @@ function readCustomLyrics(trackId: string): ParsedLyrics | null {
     return parseLrcText(stored, 'custom');
   } catch {
     return null;
+  }
+}
+
+export function getCustomTrackLyricsRaw(trackId: string): string {
+  try {
+    return globalThis.localStorage?.getItem(CUSTOM_LYRICS_PREFIX + trackId) ?? '';
+  } catch {
+    return '';
   }
 }
 

@@ -1,15 +1,22 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useEffect, useMemo, useRef, useState,
+  type ChangeEvent, type KeyboardEvent, type MouseEvent, type TouchEvent,
+} from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Disc3, Heart, ListMusic, Mic2, MoreHorizontal, Music2, Play,
-  Folder, FolderMinus, FolderPlus, FileAudio, AlertCircle, Check, X,
+  AlertCircle, Check, Disc3, FileAudio, Folder, FolderPlus,
+  Heart, ListMusic, ListPlus, Mic2, Music2, Play, Plus, Shuffle, X,
 } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Artwork } from '../../components/common/Artwork';
-import type { LibraryAlbum, LibraryArtist, LibraryFolder, LibrarySnapshot, LibraryTrack, ScanStats } from '../../types/library';
+import type {
+  LibraryAlbum, LibraryArtist, LibraryFolder, LibrarySnapshot, LibraryTrack, ScanStats,
+} from '../../types/library';
+import type { Playlist } from '../../types/music';
 import {
-  excludeTrack, loadLibrarySnapshot, removeFolder, setAlbumFavourite,
-  setArtistFavourite, setTrackFavourite, toggleFolderExcluded,
+  addTrackToPlaylist, createPlaylist, deletePlaylist, excludeTrack,
+  loadLibrarySnapshot, moveTrackInPlaylist, removeFolder, removeTrackFromPlaylist,
+  renamePlaylist, setAlbumFavourite, setArtistFavourite, setTrackFavourite, toggleFolderExcluded,
 } from '../../services/library/database';
 import { loadAllTrackRecords } from '../../services/library/queries';
 import {
@@ -19,20 +26,19 @@ import {
 import { SUPPORTED_AUDIO_ACCEPT } from '../../services/library/audioFormats';
 import { usePlayback } from '../playback/PlaybackContext';
 import { pickAudioFiles, pickMusicDirectory, requestReadPermission } from '../../platform/web/BrowserFileAccess';
+import {
+  CollectionDetailSheet, PlaylistDetailSheet, TrackActionSheet,
+} from './LibraryCollectionSheets';
+import { formatTrackDuration } from '../../utils/format';
 import './library.css';
 
 type LibrarySection = 'songs' | 'albums' | 'artists' | 'playlists' | 'favourites';
 type PickerMode = 'new-folder' | 'files' | { refreshFolderId: string };
 type FileWithPath = File & { webkitRelativePath?: string };
+type SelectedCollection = { kind: 'album'; id: string } | { kind: 'artist'; id: string } | null;
 
 function initialStats(): ScanStats {
   return { discovered: 0, processed: 0, imported: 0, updated: 0, skipped: 0, failed: 0, currentFile: '', errors: [] };
-}
-
-function formatDuration(durationMs?: number): string {
-  if (!durationMs || !Number.isFinite(durationMs)) return '—:—';
-  const seconds = Math.floor(durationMs / 1000);
-  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
 async function requestPersistentStorage(): Promise<boolean> {
@@ -47,6 +53,199 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The requested operation could not be completed.';
 }
 
+interface SongRowItemProps {
+  track: LibraryTrack;
+  isCurrent: boolean;
+  swipeToPlayNext: boolean;
+  onPlay: (track: LibraryTrack) => void;
+  onPlayNext: (track: LibraryTrack) => void;
+  onOpenMenu: (track: LibraryTrack) => void;
+}
+
+function SongRowItem({
+  track,
+  isCurrent,
+  swipeToPlayNext,
+  onPlay,
+  onPlayNext,
+  onOpenMenu,
+}: SongRowItemProps) {
+  const [dragX, setDragX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [queuedFlash, setQueuedFlash] = useState(false);
+
+  const touchStateRef = useRef<{
+    x: number;
+    y: number;
+    startedAt: number;
+    lockedAxis: 'x' | 'y' | null;
+    lastDx: number;
+    longPressTimer: number | null;
+    suppressNextClick: boolean;
+  } | null>(null);
+
+  const clearLongPress = () => {
+    const timer = touchStateRef.current?.longPressTimer;
+    if (timer !== null && timer !== undefined) {
+      window.clearTimeout(timer);
+      if (touchStateRef.current) touchStateRef.current.longPressTimer = null;
+    }
+  };
+
+  useEffect(() => () => {
+    clearLongPress();
+  }, []);
+
+  const handleTouchStart = (event: TouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const longPressTimer = window.setTimeout(() => {
+      if (touchStateRef.current && !touchStateRef.current.lockedAxis) {
+        touchStateRef.current.suppressNextClick = true;
+        onOpenMenu(track);
+      }
+    }, 420);
+
+    touchStateRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      startedAt: performance.now(),
+      lockedAxis: null,
+      lastDx: 0,
+      longPressTimer,
+      suppressNextClick: false,
+    };
+  };
+
+  const handleTouchMove = (event: TouchEvent<HTMLElement>) => {
+    const swipe = touchStateRef.current;
+    const touch = event.touches[0];
+    if (!swipe || !touch) return;
+
+    const dx = touch.clientX - swipe.x;
+    const dy = touch.clientY - swipe.y;
+
+    if (!swipe.lockedAxis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      clearLongPress();
+      if (swipeToPlayNext && dx > 0 && dx > Math.abs(dy) * 1.15) {
+        swipe.lockedAxis = 'x';
+        swipe.suppressNextClick = true;
+        setIsDragging(true);
+        event.stopPropagation();
+      } else {
+        swipe.lockedAxis = 'y';
+        return;
+      }
+    }
+
+    if (swipe.lockedAxis !== 'x') return;
+    event.stopPropagation();
+    const clamped = Math.max(0, Math.min(96, dx * 0.85));
+    swipe.lastDx = dx;
+    setDragX(clamped);
+  };
+
+  const handleTouchEnd = (event: TouchEvent<HTMLElement>) => {
+    const swipe = touchStateRef.current;
+    clearLongPress();
+    if (!swipe) return;
+
+    const didSwipePlayNext = swipe.lockedAxis === 'x';
+    const dx = swipe.lastDx;
+    const elapsedMs = Math.max(1, performance.now() - swipe.startedAt);
+    const velocity = dx / elapsedMs;
+
+    if (didSwipePlayNext) {
+      event.stopPropagation();
+      const shouldQueue = dx >= 52 || (dx >= 28 && velocity > 0.32);
+      if (shouldQueue) {
+        onPlayNext(track);
+        setQueuedFlash(true);
+        window.setTimeout(() => setQueuedFlash(false), 900);
+      }
+    }
+
+    const suppressClick = swipe.suppressNextClick;
+    touchStateRef.current = suppressClick
+      ? {
+          x: 0,
+          y: 0,
+          startedAt: 0,
+          lockedAxis: null,
+          lastDx: 0,
+          longPressTimer: null,
+          suppressNextClick: true,
+        }
+      : null;
+
+    setIsDragging(false);
+    setDragX(0);
+  };
+
+  const handleClick = () => {
+    if (touchStateRef.current?.suppressNextClick) {
+      touchStateRef.current = null;
+      return;
+    }
+    onPlay(track);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onPlay(track);
+    }
+  };
+
+  const handleContextMenu = (event: MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    onOpenMenu(track);
+  };
+
+  const revealRatio = Math.min(1, dragX / 60);
+
+  return (
+    <article
+      className={'library-track' + (isCurrent ? ' is-current' : '') + (queuedFlash ? ' is-queued-flash' : '')}
+      data-swipe-song-row={swipeToPlayNext ? 'true' : undefined}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      onContextMenu={handleContextMenu}
+    >
+      {swipeToPlayNext ? (
+        <div
+          className={'library-track__swipe-bg' + (dragX >= 52 ? ' is-ready' : '')}
+          style={{ opacity: revealRatio }}
+          aria-hidden="true"
+        >
+          <ListPlus size={16} />
+          <span>Play next</span>
+        </div>
+      ) : null}
+      <div
+        className={'library-track__surface' + (isDragging ? ' is-dragging' : '')}
+        style={dragX > 0 ? { transform: `translate3d(${dragX}px, 0, 0)` } : undefined}
+        role="button"
+        tabIndex={0}
+        aria-label={'Play ' + track.title}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
+      >
+        <Artwork artworkId={track.artworkId} alt={track.album + ' artwork'} className="library-track__art" />
+        <div className="library-track__copy">
+          <strong>{track.title}</strong>
+          <span>{track.artist} <i>·</i> {track.album}</span>
+        </div>
+        <span className="library-track__duration">{formatTrackDuration(track.durationMs)}</span>
+      </div>
+    </article>
+  );
+}
+
 export function LibraryPage() {
   const playback = usePlayback();
   const [listLimits, setListLimits] = useState<Record<LibrarySection, number>>({
@@ -54,6 +253,7 @@ export function LibraryPage() {
   });
   const [searchParams, setSearchParams] = useSearchParams();
   const sourcesParam = searchParams.get('sources') === '1';
+  const openParam = searchParams.get('open');
   const requestedSection = searchParams.get('type');
   const validSection: LibrarySection | null =
     requestedSection === 'songs' || requestedSection === 'albums' || requestedSection === 'artists' ||
@@ -70,6 +270,7 @@ export function LibraryPage() {
     ...limits,
     [activeSection]: limits[activeSection] + 80,
   }));
+
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>();
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -78,9 +279,14 @@ export function LibraryPage() {
   const [sourceManagerOpen, setSourceManagerOpen] = useState(sourcesParam);
   const isSourceManagerOpen = sourceManagerOpen || sourcesParam;
   const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
-  const [openTrackMenu, setOpenTrackMenu] = useState<string | null>(null);
   const [showExcluded, setShowExcluded] = useState(false);
   const [excludedTracks, setExcludedTracks] = useState<LibraryTrack[]>([]);
+  const [selectedCollection, setSelectedCollection] = useState<SelectedCollection>(null);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [actionTrack, setActionTrack] = useState<LibraryTrack | null>(null);
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+
   const directoryInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const touchStart = useRef<number | null>(null);
@@ -253,6 +459,22 @@ export function LibraryPage() {
     });
   };
 
+  const shuffleTracks = (tracks: LibraryTrack[]) => {
+    if (!tracks.length) return;
+    const runner = playback.playShuffled
+      ? playback.playShuffled(tracks)
+      : playback.playContext(tracks, tracks[Math.floor(Math.random() * tracks.length)]!.id);
+    void runner.catch((error: unknown) => {
+      setNotice(error instanceof Error ? error.message : 'Shuffle playback could not be started.');
+    });
+  };
+
+  const queuePlayNext = (track: LibraryTrack) => {
+    void playback.service.playNext(track).then(() => {
+      setNotice('Playing next: ' + track.title);
+    }).catch(() => undefined);
+  };
+
   const toggleTrack = async (track: LibraryTrack) => {
     await setTrackFavourite(track.id, !track.isFavourite);
     await refreshView();
@@ -270,7 +492,6 @@ export function LibraryPage() {
 
   const excludeOneTrack = async (track: LibraryTrack) => {
     await excludeTrack(track.id, true);
-    setOpenTrackMenu(null);
     await refreshView();
     setNotice('Track excluded from the visible library. The source file was not deleted.');
   };
@@ -289,81 +510,232 @@ export function LibraryPage() {
     setShowExcluded(true);
   };
 
-  const visibleTracks = snapshot?.tracks ?? [];
+  const handleCreatePlaylist = async () => {
+    const trimmed = newPlaylistName.trim();
+    if (!trimmed) return;
+    const created = await createPlaylist(trimmed);
+    setNewPlaylistName('');
+    setCreatingPlaylist(false);
+    await refreshView();
+    setSelectedPlaylistId(created.id);
+  };
+
+  const visibleTracks = useMemo(() => snapshot?.tracks ?? [], [snapshot]);
+  const playlists = useMemo(() => snapshot?.playlists ?? [], [snapshot]);
   const progressPercent = scanStats.discovered ? Math.round((scanStats.processed / scanStats.discovered) * 100) : 0;
   const hasSources = Boolean(snapshot?.folders.length || visibleTracks.length || snapshot?.preferences.excludedTrackIds.length);
 
-  const renderTrack = (track: LibraryTrack, context: LibraryTrack[] = visibleTracks) => (
-    <article className="library-track" key={track.id}>
-      <Artwork artworkId={track.artworkId} alt={track.album + ' artwork'} className="library-track__art" />
-      <div className="library-track__copy">
-        <strong>{track.title}</strong>
-        <span>{track.artist} <i>·</i> {track.album}</span>
-      </div>
-      <span className="library-track__duration">{formatDuration(track.durationMs)}</span>
-      <button className="library-icon-button" type="button" aria-label={'Play ' + track.title} onClick={() => playTracks(context, track.id)}><Play size={16} fill="currentColor" /></button>
-      <button className={'library-icon-button' + (track.isFavourite ? ' is-favourite' : '')} type="button" aria-label={track.isFavourite ? 'Remove song from favourites' : 'Add song to favourites'} onClick={() => void toggleTrack(track)}>
-        <Heart size={17} fill={track.isFavourite ? 'currentColor' : 'none'} />
-      </button>
-      <button className="library-icon-button" type="button" aria-label={'More options for ' + track.title} aria-expanded={openTrackMenu === track.id} onClick={() => setOpenTrackMenu(openTrackMenu === track.id ? null : track.id)}>
-        <MoreHorizontal size={19} />
-      </button>
-      {openTrackMenu === track.id ? (
-        <div className="library-track__menu">
-          <button type="button" onClick={() => void playback.service.playNext(track)}><Play size={15} /> Play next</button>
-          <button type="button" onClick={() => void playback.service.addToQueue(track)}><ListMusic size={15} /> Add to queue</button>
-          <button type="button" onClick={() => void excludeOneTrack(track)}><FolderMinus size={15} /> Exclude from library</button>
-          <span>Original audio file stays untouched.</span>
-        </div>
-      ) : null}
-    </article>
+  const effectiveCollection: SelectedCollection = useMemo(() => {
+    if (selectedCollection) return selectedCollection;
+    if (!openParam || !snapshot) return null;
+    if (activeSection === 'albums' && snapshot.albums.some((album) => album.id === openParam)) {
+      return { kind: 'album', id: openParam };
+    }
+    if (activeSection === 'artists' && snapshot.artists.some((artist) => artist.id === openParam)) {
+      return { kind: 'artist', id: openParam };
+    }
+    return null;
+  }, [selectedCollection, openParam, snapshot, activeSection]);
+
+  const closeCollectionSheet = () => {
+    setSelectedCollection(null);
+    if (openParam) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('open');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const renderTrack = (
+    track: LibraryTrack,
+    context: LibraryTrack[] = visibleTracks,
+    swipeToPlayNext = false,
+  ) => (
+    <SongRowItem
+      key={track.id}
+      track={track}
+      isCurrent={track.id === playback.state.currentTrackId}
+      swipeToPlayNext={swipeToPlayNext}
+      onPlay={(chosen) => playTracks(context, chosen.id)}
+      onPlayNext={queuePlayNext}
+      onOpenMenu={setActionTrack}
+    />
   );
 
   const renderAlbum = (album: LibraryAlbum) => {
-    const albumTracks = visibleTracks.filter((track) => track.albumId === album.id).sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
+    const albumTracks = visibleTracks
+      .filter((track) => track.albumId === album.id)
+      .sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
     return (
-    <article className="library-collection" key={album.id}>
-      <Artwork artworkId={album.artworkId} alt={album.title + ' artwork'} className="library-collection__art" />
-      <div className="library-collection__copy">
-        <strong>{album.title}</strong>
-        <span>{album.artistName}</span>
-        <small>{album.trackCount} {album.trackCount === 1 ? 'track' : 'tracks'}</small>
-      </div>
-      <button className="library-icon-button" type="button" aria-label={'Play album ' + album.title} disabled={!albumTracks.length} onClick={() => { if (albumTracks[0]) playTracks(albumTracks, albumTracks[0].id); }}><Play size={16} fill="currentColor" /></button>
-      <button className={'library-icon-button' + (album.isFavourite ? ' is-favourite' : '')} type="button" aria-label={album.isFavourite ? 'Remove album from favourites' : 'Add album to favourites'} onClick={() => void toggleAlbum(album)}>
-        <Heart size={16} fill={album.isFavourite ? 'currentColor' : 'none'} />
-      </button>
-    </article>
+      <article
+        className="library-collection library-collection--interactive"
+        key={album.id}
+        onClick={() => setSelectedCollection({ kind: 'album', id: album.id })}
+      >
+        <Artwork artworkId={album.artworkId} alt={album.title + ' artwork'} className="library-collection__art" />
+        <div className="library-collection__copy">
+          <strong>{album.title}</strong>
+          <span>{album.artistName}</span>
+          <small>{album.trackCount} {album.trackCount === 1 ? 'track' : 'tracks'}</small>
+        </div>
+        <button
+          className="library-icon-button"
+          type="button"
+          aria-label={'Play album ' + album.title}
+          disabled={!albumTracks.length}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (albumTracks[0]) playTracks(albumTracks, albumTracks[0].id);
+          }}
+        >
+          <Play size={16} fill="currentColor" />
+        </button>
+        <button
+          className={'library-icon-button' + (album.isFavourite ? ' is-favourite' : '')}
+          type="button"
+          aria-label={album.isFavourite ? 'Remove album from favourites' : 'Add album to favourites'}
+          onClick={(event) => {
+            event.stopPropagation();
+            void toggleAlbum(album);
+          }}
+        >
+          <Heart size={16} fill={album.isFavourite ? 'currentColor' : 'none'} />
+        </button>
+      </article>
     );
   };
 
   const renderArtist = (artist: LibraryArtist) => {
     const artworkId = visibleTracks.find((track) => track.artistIds.includes(artist.id) && track.artworkId)?.artworkId;
-    const artistTracks = visibleTracks.filter((track) => track.artistIds.includes(artist.id)).sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
+    const artistTracks = visibleTracks
+      .filter((track) => track.artistIds.includes(artist.id))
+      .sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
     return (
-      <article className="library-collection library-collection--artist" key={artist.id}>
+      <article
+        className="library-collection library-collection--artist library-collection--interactive"
+        key={artist.id}
+        onClick={() => setSelectedCollection({ kind: 'artist', id: artist.id })}
+      >
         <Artwork artworkId={artworkId} alt={artist.name + ' artwork'} className="library-collection__art" />
         <div className="library-collection__copy">
           <strong>{artist.name}</strong>
           <span>{artist.trackIds.length} {artist.trackIds.length === 1 ? 'song' : 'songs'}</span>
         </div>
-        <button className="library-icon-button" type="button" aria-label={'Play artist ' + artist.name} disabled={!artistTracks.length} onClick={() => { if (artistTracks[0]) playTracks(artistTracks, artistTracks[0].id); }}><Play size={16} fill="currentColor" /></button>
-        <button className={'library-icon-button' + (artist.isFavourite ? ' is-favourite' : '')} type="button" aria-label={artist.isFavourite ? 'Remove artist from favourites' : 'Add artist to favourites'} onClick={() => void toggleArtist(artist)}>
+        <button
+          className="library-icon-button"
+          type="button"
+          aria-label={'Play artist ' + artist.name}
+          disabled={!artistTracks.length}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (artistTracks[0]) playTracks(artistTracks, artistTracks[0].id);
+          }}
+        >
+          <Play size={16} fill="currentColor" />
+        </button>
+        <button
+          className={'library-icon-button' + (artist.isFavourite ? ' is-favourite' : '')}
+          type="button"
+          aria-label={artist.isFavourite ? 'Remove artist from favourites' : 'Add artist to favourites'}
+          onClick={(event) => {
+            event.stopPropagation();
+            void toggleArtist(artist);
+          }}
+        >
           <Heart size={16} fill={artist.isFavourite ? 'currentColor' : 'none'} />
         </button>
       </article>
     );
   };
 
+  const renderPlaylistCard = (playlist: Playlist) => {
+    const playlistTracks = playlist.trackIds
+      .map((id) => visibleTracks.find((track) => track.id === id))
+      .filter((track): track is LibraryTrack => Boolean(track));
+    const coverArtId = playlistTracks.find((track) => track.artworkId)?.artworkId;
+    return (
+      <article
+        className="library-collection library-collection--interactive"
+        key={playlist.id}
+        onClick={() => setSelectedPlaylistId(playlist.id)}
+      >
+        <Artwork artworkId={coverArtId} alt={playlist.name + ' artwork'} className="library-collection__art" />
+        <div className="library-collection__copy">
+          <strong>{playlist.name}</strong>
+          <span>Playlist</span>
+          <small>{playlistTracks.length} {playlistTracks.length === 1 ? 'song' : 'songs'}</small>
+        </div>
+        <button
+          className="library-icon-button"
+          type="button"
+          aria-label={'Play playlist ' + playlist.name}
+          disabled={!playlistTracks.length}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (playlistTracks[0]) playTracks(playlistTracks, playlistTracks[0].id);
+          }}
+        >
+          <Play size={16} fill="currentColor" />
+        </button>
+        <button
+          className="library-icon-button"
+          type="button"
+          aria-label={'Shuffle playlist ' + playlist.name}
+          disabled={!playlistTracks.length}
+          onClick={(event) => {
+            event.stopPropagation();
+            shuffleTracks(playlistTracks);
+          }}
+        >
+          <Shuffle size={15} />
+        </button>
+      </article>
+    );
+  };
+
+  const selectedAlbum = effectiveCollection?.kind === 'album'
+    ? snapshot?.albums.find((album) => album.id === effectiveCollection.id)
+    : undefined;
+  const selectedArtist = effectiveCollection?.kind === 'artist'
+    ? snapshot?.artists.find((artist) => artist.id === effectiveCollection.id)
+    : undefined;
+  const sheetTracks = useMemo(() => {
+    if (selectedAlbum) {
+      return visibleTracks
+        .filter((track) => track.albumId === selectedAlbum.id)
+        .sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
+    }
+    if (selectedArtist) {
+      return visibleTracks
+        .filter((track) => track.artistIds.includes(selectedArtist.id))
+        .sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
+    }
+    return [];
+  }, [selectedAlbum, selectedArtist, visibleTracks]);
+
+  const activePlaylist = selectedPlaylistId
+    ? playlists.find((playlist) => playlist.id === selectedPlaylistId) ?? null
+    : null;
+
+  const favouriteTracks = visibleTracks.filter((track) => track.isFavourite);
   const isEmptySetup = !loading && !hasSources && visibleTracks.length === 0;
 
   return (
     <div
       className="page page-enter library-page"
-      onTouchStart={(event) => { touchStart.current = event.touches[0]?.clientY ?? null; }}
+      onTouchStart={(event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('[data-swipe-song-row="true"]')) {
+          touchStart.current = null;
+          return;
+        }
+        touchStart.current = event.touches[0]?.clientY ?? null;
+      }}
       onTouchEnd={(event) => {
         const end = event.changedTouches[0]?.clientY;
-        if (touchStart.current !== null && end !== undefined && end - touchStart.current > 84 && window.scrollY <= 0 && !scanning) void refreshLibrary();
+        if (touchStart.current !== null && end !== undefined && end - touchStart.current > 84 && window.scrollY <= 0 && !scanning) {
+          void refreshLibrary();
+        }
         touchStart.current = null;
       }}
     >
@@ -401,7 +773,7 @@ export function LibraryPage() {
               {folder.accessMode === 'reselect' ? <button type="button" onClick={() => refreshReselectedFolder(folder)}>Reselect</button> : null}
               <button className="library-remove-source" type="button" aria-label={'Remove ' + folder.name} onClick={() => void deleteFolderSource(folder)}><X size={15} /></button>
             </div>
-          )) : <p className="library-source-panel__empty">No folders configured. Imported individual files remain stored below this app's library.</p>}
+          )) : <p className="library-source-panel__empty">No folders configured. Imported individual files remain stored below this app&apos;s library.</p>}
           <button className="library-restore-toggle" type="button" onClick={() => { if (showExcluded) setShowExcluded(false); else void loadExcludedTracks(); }}>{showExcluded ? 'Hide excluded tracks' : 'Restore excluded tracks'}</button>
           {showExcluded ? (
             <div className="library-excluded-list">
@@ -443,49 +815,255 @@ export function LibraryPage() {
             <button type="button" onClick={() => void importFiles()}><FileAudio size={17} /> IMPORT AUDIO FILES</button>
           </div>
           <small>MP3 · FLAC · WAV · M4A · AAC · OGG</small>
-          <p className="library-setup__compat">Folder access depends on your browser. When persistent folder access is unavailable, you'll be asked to reselect the folder when refreshing.</p>
+          <p className="library-setup__compat">Folder access depends on your browser. When persistent folder access is unavailable, you&apos;ll be asked to reselect the folder when refreshing.</p>
         </section>
       ) : (
-        <>
-          <section className="library-panel">
-            <div className="library-panel__topline">
-              <span className="eyebrow">{activeSection.toUpperCase()}</span>
-              <span className="library-panel__count">{activeSection === 'songs' ? visibleTracks.length : activeSection === 'albums' ? snapshot?.albums.length ?? 0 : activeSection === 'artists' ? snapshot?.artists.length ?? 0 : activeSection === 'favourites' ? 'SAVED' : '—'}</span>
+        <section className="library-panel">
+          <div className="library-panel__topline">
+            <span className="eyebrow">{activeSection.toUpperCase()}</span>
+            <div className="library-panel__meta-actions">
+              {activeSection === 'songs' && visibleTracks.length > 0 ? (
+                <button
+                  type="button"
+                  className="library-shuffle-pill"
+                  onClick={() => shuffleTracks(visibleTracks)}
+                >
+                  <Shuffle size={13} /> Shuffle play
+                </button>
+              ) : null}
+              {activeSection === 'favourites' && favouriteTracks.length > 0 ? (
+                <button
+                  type="button"
+                  className="library-shuffle-pill"
+                  onClick={() => shuffleTracks(favouriteTracks)}
+                >
+                  <Shuffle size={13} /> Shuffle saved
+                </button>
+              ) : null}
+              {activeSection === 'playlists' ? (
+                <button
+                  type="button"
+                  className="library-shuffle-pill"
+                  onClick={() => setCreatingPlaylist((value) => !value)}
+                >
+                  <Plus size={13} /> New playlist
+                </button>
+              ) : null}
+              <span className="library-panel__count">
+                {activeSection === 'songs'
+                  ? visibleTracks.length
+                  : activeSection === 'albums'
+                    ? snapshot?.albums.length ?? 0
+                    : activeSection === 'artists'
+                      ? snapshot?.artists.length ?? 0
+                      : activeSection === 'playlists'
+                        ? playlists.length
+                        : 'SAVED'}
+              </span>
             </div>
+          </div>
 
-            {activeSection === 'songs' ? (
-              visibleTracks.length ? <><div className="library-track-list">{visibleTracks.slice(0, listLimit).map((track) => renderTrack(track))}</div>{visibleTracks.length > listLimit ? <button className="library-load-more" type="button" onClick={loadMore}>LOAD MORE TRACKS</button> : null}</>
-                : <EmptyState icon={Music2} title="No songs yet" description="Add a music folder or import audio files to build your local collection." />
-            ) : null}
-
-            {activeSection === 'albums' ? (
-              snapshot?.albums.length ? <><div className="library-collection-grid">{snapshot.albums.slice(0, listLimit).map(renderAlbum)}</div>{snapshot.albums.length > listLimit ? <button className="library-load-more" type="button" onClick={() => loadMore}>LOAD MORE ALBUMS</button> : null}</>
-                : <EmptyState icon={Disc3} title="No albums yet" description="Albums are grouped from the metadata in your imported music." variant="artwork" />
-            ) : null}
-
-            {activeSection === 'artists' ? (
-              snapshot?.artists.length ? <><div className="library-collection-grid">{snapshot.artists.slice(0, listLimit).map(renderArtist)}</div>{snapshot.artists.length > listLimit ? <button className="library-load-more" type="button" onClick={() => loadMore}>LOAD MORE ARTISTS</button> : null}</>
-                : <EmptyState icon={Mic2} title="No artists yet" description="Artists are gathered from the music stored in your library." variant="artwork" />
-            ) : null}
-
-            {activeSection === 'playlists' ? <EmptyState icon={ListMusic} title="Playlists are ready for a later phase" description="Your songs, albums and artists are available now. Playlist creation and editing are not part of this phase." /> : null}
-
-            {activeSection === 'favourites' ? (
-              (visibleTracks.some((track) => track.isFavourite) || snapshot?.albums.some((album) => album.isFavourite) || snapshot?.artists.some((artist) => artist.isFavourite)) ? (
-                <div className="library-favourites">
-                  {visibleTracks.some((track) => track.isFavourite) ? <><h3>SONGS</h3><div className="library-track-list">{visibleTracks.filter((track) => track.isFavourite).slice(0, listLimit).map((track) => renderTrack(track, visibleTracks.filter((item) => item.isFavourite)))}</div></> : null}
-                  {snapshot?.albums.some((album) => album.isFavourite) ? <><h3>ALBUMS</h3><div className="library-collection-grid">{snapshot.albums.filter((album) => album.isFavourite).slice(0, listLimit).map(renderAlbum)}</div></> : null}
-                  {snapshot?.artists.some((artist) => artist.isFavourite) ? <><h3>ARTISTS</h3><div className="library-collection-grid">{snapshot.artists.filter((artist) => artist.isFavourite).slice(0, listLimit).map(renderArtist)}</div></> : null}
+          {activeSection === 'songs' ? (
+            visibleTracks.length ? (
+              <>
+                <div className="library-track-list">
+                  {visibleTracks.slice(0, listLimit).map((track) => renderTrack(track, visibleTracks, true))}
                 </div>
+                {visibleTracks.length > listLimit ? (
+                  <button className="library-load-more" type="button" onClick={loadMore}>LOAD MORE TRACKS</button>
+                ) : null}
+              </>
+            ) : (
+              <EmptyState icon={Music2} title="No songs yet" description="Add a music folder or import audio files to build your local collection." />
+            )
+          ) : null}
+
+          {activeSection === 'albums' ? (
+            snapshot?.albums.length ? (
+              <>
+                <div className="library-collection-grid">{snapshot.albums.slice(0, listLimit).map(renderAlbum)}</div>
+                {snapshot.albums.length > listLimit ? (
+                  <button className="library-load-more" type="button" onClick={loadMore}>LOAD MORE ALBUMS</button>
+                ) : null}
+              </>
+            ) : (
+              <EmptyState icon={Disc3} title="No albums yet" description="Albums are grouped from the metadata in your imported music." variant="artwork" />
+            )
+          ) : null}
+
+          {activeSection === 'artists' ? (
+            snapshot?.artists.length ? (
+              <>
+                <div className="library-collection-grid">{snapshot.artists.slice(0, listLimit).map(renderArtist)}</div>
+                {snapshot.artists.length > listLimit ? (
+                  <button className="library-load-more" type="button" onClick={loadMore}>LOAD MORE ARTISTS</button>
+                ) : null}
+              </>
+            ) : (
+              <EmptyState icon={Mic2} title="No artists yet" description="Artists are gathered from the music stored in your library." variant="artwork" />
+            )
+          ) : null}
+
+          {activeSection === 'playlists' ? (
+            <div className="library-playlists-panel">
+              {creatingPlaylist ? (
+                <div className="library-playlist-create-inline">
+                  <input
+                    type="text"
+                    placeholder="Playlist name…"
+                    value={newPlaylistName}
+                    autoFocus
+                    aria-label="New playlist name"
+                    onChange={(event) => setNewPlaylistName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void handleCreatePlaylist();
+                      if (event.key === 'Escape') setCreatingPlaylist(false);
+                    }}
+                  />
+                  <button type="button" disabled={!newPlaylistName.trim()} onClick={() => void handleCreatePlaylist()}>
+                    Create
+                  </button>
+                </div>
+              ) : null}
+
+              {playlists.length ? (
+                <div className="library-collection-grid">{playlists.map(renderPlaylistCard)}</div>
               ) : (
-                <EmptyState icon={Heart} title="Nothing saved yet" description="Favourite songs, albums or artists to gather them here." />
-              )
-            ) : null}
-          </section>
-        </>
+                <EmptyState
+                  icon={ListMusic}
+                  title="No playlists yet"
+                  description="Create local playlists and add your songs in any order."
+                />
+              )}
+            </div>
+          ) : null}
+
+          {activeSection === 'favourites' ? (
+            (favouriteTracks.length > 0 || snapshot?.albums.some((album) => album.isFavourite) || snapshot?.artists.some((artist) => artist.isFavourite)) ? (
+              <div className="library-favourites">
+                {favouriteTracks.length > 0 ? (
+                  <>
+                    <h3>SONGS</h3>
+                    <div className="library-track-list">
+                      {favouriteTracks.slice(0, listLimit).map((track) => renderTrack(track, favouriteTracks, false))}
+                    </div>
+                  </>
+                ) : null}
+                {snapshot?.albums.some((album) => album.isFavourite) ? (
+                  <>
+                    <h3>ALBUMS</h3>
+                    <div className="library-collection-grid">{snapshot.albums.filter((album) => album.isFavourite).slice(0, listLimit).map(renderAlbum)}</div>
+                  </>
+                ) : null}
+                {snapshot?.artists.some((artist) => artist.isFavourite) ? (
+                  <>
+                    <h3>ARTISTS</h3>
+                    <div className="library-collection-grid">{snapshot.artists.filter((artist) => artist.isFavourite).slice(0, listLimit).map(renderArtist)}</div>
+                  </>
+                ) : null}
+              </div>
+            ) : (
+              <EmptyState icon={Heart} title="Nothing saved yet" description="Favourite songs, albums or artists to gather them here." />
+            )
+          ) : null}
+        </section>
       )}
 
-      {scanStats.failed > 0 && !scanning ? <div className="library-scan-errors"><AlertCircle size={15} /><div><strong>{scanStats.failed} file errors</strong><details><summary>View details</summary>{scanStats.errors.map((error) => <p key={error}>{error}</p>)}</details></div></div> : null}
+      {scanStats.failed > 0 && !scanning ? (
+        <div className="library-scan-errors">
+          <AlertCircle size={15} />
+          <div>
+            <strong>{scanStats.failed} file errors</strong>
+            <details>
+              <summary>View details</summary>
+              {scanStats.errors.map((error) => <p key={error}>{error}</p>)}
+            </details>
+          </div>
+        </div>
+      ) : null}
+
+      {selectedAlbum ? (
+        <CollectionDetailSheet
+          kind="album"
+          album={selectedAlbum}
+          artworkId={selectedAlbum.artworkId}
+          tracks={sheetTracks}
+          currentTrackId={playback.state.currentTrackId}
+          onClose={closeCollectionSheet}
+          onPlayTrack={playTracks}
+          onShufflePlay={shuffleTracks}
+          onToggleFavourite={() => void toggleAlbum(selectedAlbum)}
+        />
+      ) : selectedArtist ? (
+        <CollectionDetailSheet
+          kind="artist"
+          artist={selectedArtist}
+          artworkId={sheetTracks.find((track) => track.artworkId)?.artworkId}
+          tracks={sheetTracks}
+          currentTrackId={playback.state.currentTrackId}
+          onClose={closeCollectionSheet}
+          onPlayTrack={playTracks}
+          onShufflePlay={shuffleTracks}
+          onToggleFavourite={() => void toggleArtist(selectedArtist)}
+        />
+      ) : null}
+
+      {activePlaylist ? (
+        <PlaylistDetailSheet
+          playlist={activePlaylist}
+          allTracks={visibleTracks}
+          currentTrackId={playback.state.currentTrackId}
+          onClose={() => setSelectedPlaylistId(null)}
+          onPlayTrack={playTracks}
+          onShufflePlay={shuffleTracks}
+          onRename={async (name) => {
+            await renamePlaylist(activePlaylist.id, name);
+            await refreshView();
+          }}
+          onDelete={async () => {
+            await deletePlaylist(activePlaylist.id);
+            setSelectedPlaylistId(null);
+            await refreshView();
+          }}
+          onAddTrack={async (trackId) => {
+            await addTrackToPlaylist(activePlaylist.id, trackId);
+            await refreshView();
+          }}
+          onRemoveTrack={async (trackId) => {
+            await removeTrackFromPlaylist(activePlaylist.id, trackId);
+            await refreshView();
+          }}
+          onMoveTrack={async (trackId, direction) => {
+            await moveTrackInPlaylist(activePlaylist.id, trackId, direction);
+            await refreshView();
+          }}
+        />
+      ) : null}
+
+      {actionTrack ? (
+        <TrackActionSheet
+          track={actionTrack}
+          playlists={playlists}
+          onClose={() => setActionTrack(null)}
+          onPlayNext={async () => { queuePlayNext(actionTrack); }}
+          onAddToQueue={async () => {
+            await playback.service.addToQueue(actionTrack);
+            setNotice('Added to queue: ' + actionTrack.title);
+          }}
+          onToggleFavourite={async () => { await toggleTrack(actionTrack); }}
+          onAddToPlaylist={async (playlistId) => {
+            await addTrackToPlaylist(playlistId, actionTrack.id);
+            await refreshView();
+            setNotice('Added to playlist.');
+          }}
+          onCreatePlaylistWithTrack={async (name) => {
+            await createPlaylist(name, [actionTrack.id]);
+            await refreshView();
+            setNotice('Created "' + name + '" and added track.');
+          }}
+          onExclude={async () => { await excludeOneTrack(actionTrack); }}
+        />
+      ) : null}
     </div>
   );
 }

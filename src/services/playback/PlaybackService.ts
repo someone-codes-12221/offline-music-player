@@ -30,7 +30,9 @@ export interface PlaybackService {
   setLibraryTracks(tracks: LibraryTrack[]): void;
   load(track: Track): Promise<void>;
   playContext(context: LibraryTrack[], startTrackId: string): Promise<void>;
+  playShuffled?(context: LibraryTrack[]): Promise<void>;
   playTrack(track: LibraryTrack, context?: LibraryTrack[]): Promise<void>;
+  getAudioEnergy?(): number;
   addToQueue(track: LibraryTrack): Promise<void>;
   playNext(track: LibraryTrack): Promise<void>;
   playQueuedTrack(trackId: string): Promise<void>;
