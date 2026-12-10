@@ -1,28 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { calculateFlipTransform, expandedDestinationPath, expandedNormalizedClipPath, interpolateClipPathData, normalizedRoundedSquarePath, roundedSquarePath } from './artworkMorph';
+import { calculateArtworkGeometry, expandedDestinationPath, expandedNormalizedClipPath, interpolateClipPathData, normalizedRoundedSquarePath, roundedSquarePath } from './artworkMorph';
 
-describe('calculateFlipTransform', () => {
-  it('uses the measured position and size of both artwork elements', () => {
-    const result = calculateFlipTransform(
+describe('calculateArtworkGeometry', () => {
+  it('animates the measured position and both dimensions to the full Now Playing artwork bounds', () => {
+    const result = calculateArtworkGeometry(
       { left: 12, top: 640, width: 42, height: 42 },
-      { left: 88, top: 330, width: 350, height: 350 },
+      { left: 88, top: 210, width: 350, height: 350 },
     );
 
-    expect(result.scaleX).toBeCloseTo(350 / 42);
-    expect(result.scaleY).toBeCloseTo(350 / 42);
-    expect(result.from).toBe('translate(0px, 0px) scale(1, 1)');
-    expect(result.to).toBe('translate(76px, -310px) scale(8.333, 8.333)');
+    expect(result.from).toEqual({
+      left: '12px',
+      top: '640px',
+      width: '42px',
+      height: '42px',
+    });
+    expect(result.to).toEqual({
+      left: '88px',
+      top: '210px',
+      width: '350px',
+      height: '350px',
+    });
   });
 
-  it('supports a destination with a different aspect ratio without using screen constants', () => {
-    const result = calculateFlipTransform(
+  it('supports destinations with a different aspect ratio without screen constants', () => {
+    const result = calculateArtworkGeometry(
       { left: 8, top: 500, width: 40, height: 40 },
       { left: 24, top: 120, width: 280, height: 320 },
     );
 
-    expect(result.scaleX).toBe(7);
-    expect(result.scaleY).toBe(8);
-    expect(result.to).toBe('translate(16px, -380px) scale(7, 8)');
+    expect(result.to).toEqual({
+      left: '24px',
+      top: '120px',
+      width: '280px',
+      height: '320px',
+    });
   });
 });
 
