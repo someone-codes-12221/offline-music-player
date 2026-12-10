@@ -246,6 +246,29 @@ export function expandedDestinationPath(pathData: string, width: number, height:
 }
 
 
+
+/**
+ * Expands the destination objectBoundingBox path to the same command topology
+ * as roundedSquarePath without rounding away its original normalized values.
+ */
+export function expandedNormalizedClipPath(pathData: string): string | null {
+  const values = pathData.match(PATH_NUMBER_PATTERN)?.map(Number);
+  if (!values || values.length !== 16) return null;
+  const [x0, y0, x1, y1, c1x, c1y, c2x, c2y, end1x, end1y, c3x, c3y, c4x, c4y, end2x, end2y] =
+    values as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
+  const n = (value: number) => String(Number(value.toFixed(5)));
+  return [
+    'M ' + n(x0) + ' ' + n(y0),
+    'H ' + n(x1),
+    'C ' + n(x1) + ' ' + n(y0) + ' ' + n(x1) + ' ' + n(y0) + ' ' + n(x1) + ' ' + n(y0),
+    'V ' + n(y1),
+    'C ' + n(c1x) + ' ' + n(c1y) + ' ' + n(c2x) + ' ' + n(c2y) + ' ' + n(end1x) + ' ' + n(end1y),
+    'C ' + n(c3x) + ' ' + n(c3y) + ' ' + n(c4x) + ' ' + n(c4y) + ' ' + n(end2x) + ' ' + n(end2y),
+    'C ' + n(x0) + ' ' + n(y0) + ' ' + n(x0) + ' ' + n(y0) + ' ' + n(x0) + ' ' + n(y0),
+    'Z',
+  ].join(' ');
+}
+
 function pathCommandSignature(pathData: string): string {
   return pathData.replace(PATH_NUMBER_PATTERN, '').replace(/[\s,]+/g, '').toUpperCase();
 }
@@ -342,7 +365,7 @@ function clipPathFor(target: ArtworkTarget): string {
   // as the rounded-square source. The inserted curves are degenerate, so the
   // endpoint silhouette stays identical while every coordinate remains normalized.
   if (target.visual.clipPathData) {
-    return expandedDestinationPath(target.visual.clipPathData, 1, 1) ?? target.visual.clipPathData;
+    return expandedNormalizedClipPath(target.visual.clipPathData) ?? target.visual.clipPathData;
   }
 
   const radius = parseRadius(target.visual.borderTopLeftRadius, target.rect.width, target.rect.height);
