@@ -45,13 +45,6 @@ interface ActiveTransition {
   onClose?: () => void;
 }
 
-interface ImageFrame {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
 const MORPH_DURATION = 640;
 const MORPH_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
@@ -373,15 +366,6 @@ function clipPathFor(target: ArtworkTarget): string {
   return normalizedRoundedSquarePath(target.rect.width, target.rect.height, radius.x, radius.y);
 }
 
-function measureImageFrame(naturalWidth: number, naturalHeight: number, rect: ArtworkRect, fit: string): ImageFrame {
-  const scale = fit === 'contain' || fit === 'scale-down'
-    ? Math.min(rect.width / naturalWidth, rect.height / naturalHeight)
-    : Math.max(rect.width / naturalWidth, rect.height / naturalHeight);
-  const width = naturalWidth * scale;
-  const height = naturalHeight * scale;
-  return { left: (rect.width - width) / 2, top: (rect.height - height) / 2, width, height };
-}
-
 function animateSupportingUi(screen: HTMLElement, direction: 'open' | 'close', animations: Animation[]): void {
   const elements = Array.from(screen.querySelectorAll<HTMLElement>(SUPPORTING_UI_SELECTOR));
   elements.forEach((element) => {
@@ -441,13 +425,6 @@ function startMorph(
   const geometry = calculateArtworkGeometry(from.rect, to.rect);
   const startPath = clipPathFor(from);
   const endPath = clipPathFor(to);
-  const startImage = measureImageFrame(from.naturalWidth, from.naturalHeight, from.rect, from.visual.objectFit);
-  // Image coordinates are relative to the overlay's current box. Because the
-  // overlay itself animates to the measured destination width and height, the
-  // destination image frame must stay in destination-local pixels (not FLIP-scaled
-  // source coordinates).
-  const endImage = measureImageFrame(from.naturalWidth, from.naturalHeight, to.rect, to.visual.objectFit);
-
   overlay.setAttribute('aria-hidden', 'true');
   Object.assign(overlay.style, {
     position: 'fixed',
@@ -479,11 +456,15 @@ function startMorph(
     display: 'block',
     maxWidth: 'none',
     maxHeight: 'none',
-    left: startImage.left + 'px',
-    top: startImage.top + 'px',
-    width: startImage.width + 'px',
-    height: startImage.height + 'px',
-    objectFit: 'fill',
+    // Keep the image element the full size of the travelling frame.
+    // The frame owns all geometric growth; independently sizing the image to
+    // its natural aspect ratio creates a rectangular image inside a square morph.
+    left: '0px',
+    top: '0px',
+    width: '100%',
+    height: '100%',
+    objectFit: to.visual.objectFit === 'cover' ? 'cover' : 'contain',
+    objectPosition: 'center',
     pointerEvents: 'none',
   });
   overlay.appendChild(image);
@@ -553,14 +534,6 @@ function startMorph(
         : [{ opacity: Number.isFinite(opacity) ? opacity : 1 }, { opacity: 0 }],
       { duration: MORPH_DURATION, easing: MORPH_EASING, fill: 'both' },
     ));
-    current.animations.push(image.animate(
-      [
-        { left: startImage.left + 'px', top: startImage.top + 'px', width: startImage.width + 'px', height: startImage.height + 'px' },
-        { left: endImage.left + 'px', top: endImage.top + 'px', width: endImage.width + 'px', height: endImage.height + 'px' },
-      ],
-      { duration: MORPH_DURATION, easing: MORPH_EASING, fill: 'both' },
-    ));
-
     const artworkAnimation = overlay.animate(
       [
         { ...geometry.from, border: from.visual.border, boxShadow: from.visual.boxShadow, backgroundColor: from.visual.backgroundColor },
