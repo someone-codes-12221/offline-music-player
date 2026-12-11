@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown, ArrowUp, Check, FolderMinus, Heart, ListMusic, ListPlus,
   Pencil, Play, Plus, Search, Shuffle, Trash2, X,
@@ -22,6 +23,10 @@ interface CollectionSheetProps {
   onToggleFavourite: () => void;
 }
 
+function renderInBody(node: ReactNode) {
+  return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
+}
+
 export function CollectionDetailSheet({
   kind,
   album,
@@ -40,10 +45,10 @@ export function CollectionDetailSheet({
     : tracks.length + (tracks.length === 1 ? ' song' : ' songs');
   const isFavourite = kind === 'album' ? Boolean(album?.isFavourite) : Boolean(artist?.isFavourite);
 
-  return (
-    <div className="library-sheet-backdrop" role="presentation" onClick={onClose}>
+  return renderInBody(
+    <div className="library-sheet-backdrop library-sheet-backdrop--centered" role="presentation" onClick={onClose}>
       <section
-        className="library-sheet"
+        className="library-sheet library-sheet--floating"
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -180,7 +185,7 @@ export function PlaylistDetailSheet({
     setEditingName(false);
   };
 
-  return (
+  return renderInBody(
     <div className="library-sheet-backdrop" role="presentation" onClick={onClose}>
       <section
         className="library-sheet"
@@ -358,6 +363,75 @@ export function PlaylistDetailSheet({
   );
 }
 
+interface PlaylistPickerSheetProps {
+  selectedCount: number;
+  playlists: Playlist[];
+  onClose: () => void;
+  onAddToPlaylist: (playlistId: string) => Promise<void>;
+  onCreatePlaylistWithTracks: (name: string) => Promise<void>;
+}
+
+export function PlaylistPickerSheet({
+  selectedCount,
+  playlists,
+  onClose,
+  onAddToPlaylist,
+  onCreatePlaylistWithTracks,
+}: PlaylistPickerSheetProps) {
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+
+  return renderInBody(
+    <div className="library-sheet-backdrop library-sheet-backdrop--centered" role="presentation" onClick={onClose}>
+      <section
+        className="library-sheet library-sheet--floating library-sheet--compact"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add to playlist"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="library-sheet__header">
+          <div className="library-sheet__title">
+            <span className="eyebrow">PLAYLIST</span>
+            <h2>Add {selectedCount} {selectedCount === 1 ? 'song' : 'songs'}</h2>
+          </div>
+          <button type="button" className="library-icon-button" aria-label="Close" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <div className="library-action-list">
+          <div className="library-playlist-create-inline">
+            <input
+              type="text"
+              placeholder="New playlist name…"
+              value={newPlaylistName}
+              onChange={(event) => setNewPlaylistName(event.target.value)}
+              aria-label="New playlist name"
+            />
+            <button
+              type="button"
+              disabled={!newPlaylistName.trim()}
+              onClick={() => void onCreatePlaylistWithTracks(newPlaylistName.trim()).then(onClose)}
+            >
+              Create & add
+            </button>
+          </div>
+          {playlists.map((playlist) => (
+            <button
+              type="button"
+              key={playlist.id}
+              onClick={() => void onAddToPlaylist(playlist.id).then(onClose)}
+            >
+              <ListMusic size={16} />
+              <span>{playlist.name}</span>
+              <small>{playlist.trackIds.length} tracks</small>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 interface TrackActionSheetProps {
   track: LibraryTrack;
   playlists: Playlist[];
@@ -384,7 +458,7 @@ export function TrackActionSheet({
   const [choosingPlaylist, setChoosingPlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
 
-  return (
+  return renderInBody(
     <div className="library-sheet-backdrop" role="presentation" onClick={onClose}>
       <section
         className="library-sheet library-sheet--compact"

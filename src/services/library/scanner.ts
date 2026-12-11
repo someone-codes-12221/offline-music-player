@@ -306,12 +306,20 @@ export async function createFolderRecord(
   name: string,
   accessMode: LibraryFolder['accessMode'],
   handle?: FileSystemDirectoryHandle,
+  androidInfo?: {
+    androidUri?: string;
+    androidRelativePath?: string;
+    androidVolumeId?: string;
+  },
 ): Promise<LibraryFolder> {
   const folder: LibraryFolder = {
     id: makeId('folder'),
     name,
     accessMode,
     handle,
+    androidUri: androidInfo?.androidUri,
+    androidRelativePath: androidInfo?.androidRelativePath,
+    androidVolumeId: androidInfo?.androidVolumeId,
     excluded: false,
     addedAt: new Date().toISOString(),
   };

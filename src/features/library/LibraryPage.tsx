@@ -2,9 +2,10 @@ import {
   useEffect, useMemo, useRef, useState,
   type ChangeEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type TouchEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
-  AlertCircle, Check, Disc3, FileAudio, Folder, FolderPlus,
+  AlertCircle, Check, Disc3, FileAudio, Folder, FolderMinus, FolderPlus,
   Heart, ListMusic, ListPlus, Mic2, Music2, Play, Plus, RefreshCw, Shuffle, X,
 } from 'lucide-react';
 import { EmptyState } from '../../components/common/EmptyState';
@@ -14,7 +15,7 @@ import type {
 } from '../../types/library';
 import type { Playlist } from '../../types/music';
 import {
-  addTrackToPlaylist, createPlaylist, deletePlaylist, excludeTrack,
+  addTrackToPlaylist, createPlaylist, deletePlaylist, excludeTrack, getFolders,
   loadLibrarySnapshot, moveTrackInPlaylist, removeFolder, removeTrackFromPlaylist,
   renamePlaylist, setAlbumFavourite, setArtistFavourite, setTrackFavourite, toggleFolderExcluded,
 } from '../../services/library/database';
@@ -26,9 +27,14 @@ import {
 import { SUPPORTED_AUDIO_ACCEPT } from '../../services/library/audioFormats';
 import { usePlayback } from '../playback/PlaybackContext';
 import { pickAudioFiles, pickMusicDirectory, requestReadPermission } from '../../platform/web/BrowserFileAccess';
-import { isNativeAndroid, scanAndroidMediaLibrary } from '../../platform/android/CapacitorLocalAudio';
 import {
-  CollectionDetailSheet, PlaylistDetailSheet, TrackActionSheet,
+  isNativeAndroid,
+  pickAndroidMusicFolder,
+  scanAndroidFolders,
+  scanAndroidMediaLibrary,
+} from '../../platform/android/CapacitorLocalAudio';
+import {
+  CollectionDetailSheet, PlaylistDetailSheet, PlaylistPickerSheet,
 } from './LibraryCollectionSheets';
 import { formatTrackDuration } from '../../utils/format';
 import './library.css';
@@ -87,19 +93,25 @@ function formatStorageBytes(bytes: number): string {
 interface SongRowItemProps {
   track: LibraryTrack;
   isCurrent: boolean;
+  isSelected: boolean;
+  selectionActive: boolean;
   swipeToPlayNext: boolean;
   onPlay: (track: LibraryTrack) => void;
   onPlayNext: (track: LibraryTrack) => void;
-  onOpenMenu: (track: LibraryTrack) => void;
+  onLongPressSelect: (track: LibraryTrack) => void;
+  onToggleSelect: (track: LibraryTrack) => void;
 }
 
 function SongRowItem({
   track,
   isCurrent,
+  isSelected,
+  selectionActive,
   swipeToPlayNext,
   onPlay,
   onPlayNext,
-  onOpenMenu,
+  onLongPressSelect,
+  onToggleSelect,
 }: SongRowItemProps) {
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -134,7 +146,7 @@ function SongRowItem({
     const longPressTimer = window.setTimeout(() => {
       if (touchStateRef.current && !touchStateRef.current.lockedAxis) {
         touchStateRef.current.suppressNextClick = true;
-        onOpenMenu(track);
+        onLongPressSelect(track);
       }
     }, 420);
 
@@ -160,7 +172,7 @@ function SongRowItem({
     if (!swipe.lockedAxis) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
       clearLongPress();
-      if (swipeToPlayNext && dx > 0 && dx > Math.abs(dy) * 1.15) {
+      if (swipeToPlayNext && !selectionActive && dx > 0 && dx > Math.abs(dy) * 1.15) {
         swipe.lockedAxis = 'x';
         swipe.suppressNextClick = true;
         setIsDragging(true);
@@ -220,26 +232,36 @@ function SongRowItem({
       touchStateRef.current = null;
       return;
     }
+    if (selectionActive) {
+      onToggleSelect(track);
+      return;
+    }
     onPlay(track);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onPlay(track);
+      if (selectionActive) onToggleSelect(track);
+      else onPlay(track);
     }
   };
 
   const handleContextMenu = (event: MouseEvent<HTMLElement>) => {
     event.preventDefault();
-    onOpenMenu(track);
+    onLongPressSelect(track);
   };
 
   const revealRatio = Math.min(1, dragX / 60);
 
   return (
     <article
-      className={'library-track' + (isCurrent ? ' is-current' : '') + (queuedFlash ? ' is-queued-flash' : '')}
+      className={
+        'library-track'
+        + (isCurrent ? ' is-current' : '')
+        + (isSelected ? ' is-selected' : '')
+        + (queuedFlash ? ' is-queued-flash' : '')
+      }
       data-swipe-song-row={swipeToPlayNext ? 'true' : undefined}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
@@ -309,12 +331,13 @@ export function LibraryPage() {
   const [notice, setNotice] = useState('');
   const [sourceManagerOpen, setSourceManagerOpen] = useState(sourcesParam);
   const isSourceManagerOpen = sourceManagerOpen || sourcesParam;
-  const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
+  const pickerMode = useRef<PickerMode | null>(null);
   const [showExcluded, setShowExcluded] = useState(false);
   const [excludedTracks, setExcludedTracks] = useState<LibraryTrack[]>([]);
   const [selectedCollection, setSelectedCollection] = useState<SelectedCollection>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
-  const [actionTrack, setActionTrack] = useState<LibraryTrack | null>(null);
+  const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([]);
+  const [playlistPickerOpen, setPlaylistPickerOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [isDropActive, setIsDropActive] = useState(false);
@@ -343,12 +366,17 @@ export function LibraryPage() {
     if (!autoScannedRef.current) {
       autoScannedRef.current = true;
       if (isNativeAndroid()) {
-        void scanAndroidMediaLibrary((progress) => setScanStats(progress)).then(async (res) => {
+        void getFolders().then(async (folders) => {
+          const selected = folders.filter((folder) => !folder.excluded && folder.accessMode === 'android');
+          if (!active || !selected.length) return;
+          const res = await scanAndroidFolders(selected, (progress) => {
+            if (active) setScanStats(progress);
+          });
           if (!active) return;
           if (res.imported > 0 || res.updated > 0) {
             await refreshView();
             if (active && res.imported > 0) {
-              setNotice(`Found ${res.imported} new ${res.imported === 1 ? 'song' : 'songs'} on device.`);
+              setNotice(`Auto-scanned folders: added ${res.imported} new ${res.imported === 1 ? 'song' : 'songs'}.`);
             }
           }
         }).catch(() => undefined);
@@ -433,6 +461,26 @@ export function LibraryPage() {
   };
 
   const addFolder = async () => {
+    if (isNativeAndroid()) {
+      try {
+        const picked = await pickAndroidMusicFolder();
+        if (!picked) return;
+        const folder = await createFolderRecord(picked.name, 'android', undefined, {
+          androidUri: picked.uri,
+          androidRelativePath: picked.relativePath,
+          androidVolumeId: picked.volumeId,
+        });
+        setSourceManagerOpen(true);
+        await runOperation(
+          (progress) => scanAndroidMediaLibrary(progress, folder),
+          'Folder scan complete.',
+        );
+      } catch (error) {
+        setNotice(errorMessage(error));
+      }
+      return;
+    }
+
     try {
       const handle = await pickMusicDirectory();
       if (handle) {
@@ -450,16 +498,16 @@ export function LibraryPage() {
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
-      setNotice(errorMessage(error));
-      return;
+      // Fall back to directory input if showDirectoryPicker fails in this context.
     }
 
-    setPickerMode('new-folder');
+    pickerMode.current = 'new-folder';
     const input = directoryInput.current;
     if (input) {
       input.value = '';
       input.setAttribute('webkitdirectory', '');
       input.setAttribute('directory', '');
+      (input as HTMLInputElement & { webkitdirectory?: boolean }).webkitdirectory = true;
       input.click();
     }
   };
@@ -483,7 +531,7 @@ export function LibraryPage() {
       setNotice(errorMessage(error));
       return;
     }
-    setPickerMode('files');
+    pickerMode.current = 'files';
     if (fileInput.current) {
       fileInput.current.value = '';
       fileInput.current.click();
@@ -493,8 +541,8 @@ export function LibraryPage() {
   const onDirectoryInput = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.currentTarget.files ?? []) as FileWithPath[];
     event.currentTarget.value = '';
-    const mode = pickerMode;
-    setPickerMode(null);
+    const mode = pickerMode.current;
+    pickerMode.current = null;
     if (!files.length || !mode || mode === 'files') return;
     if (!files.some((file) => file.webkitRelativePath?.includes('/'))) {
       setNotice('This browser did not provide folder paths. Use Import Audio Files or try a browser with folder selection support.');
@@ -514,7 +562,7 @@ export function LibraryPage() {
   const onFileInput = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
-    setPickerMode(null);
+    pickerMode.current = null;
     if (!files.length) return;
     const persistent = await requestPersistentStorage();
     const entries = files.map((file) => ({ file, relativePath: file.name }));
@@ -524,14 +572,19 @@ export function LibraryPage() {
 
   const refreshLibrary = async () => {
     setScanning(true);
-    setNotice(isNativeAndroid() ? 'Scanning device music…' : 'Refreshing configured music folders…');
+    setNotice('Refreshing configured music folders…');
     setScanStats(initialStats());
     try {
       if (isNativeAndroid()) {
-        const result = await scanAndroidMediaLibrary((progress) => setScanStats(progress));
+        const folders = (await getFolders()).filter((folder) => !folder.excluded && folder.accessMode === 'android');
+        if (!folders.length) {
+          setNotice('No music folders selected. Tap Add folder to choose a music folder.');
+          return;
+        }
+        const result = await scanAndroidFolders(folders, (progress) => setScanStats(progress));
         setScanStats(result);
         await refreshView();
-        setNotice(`Device scan complete (${result.imported} added · ${result.updated} updated).`);
+        setNotice(`Folder refresh complete (${result.imported} added · ${result.updated} updated).`);
       } else {
         const result = await scanAllAvailableFolders((progress) => setScanStats(progress));
         setScanStats(result.stats);
@@ -548,11 +601,12 @@ export function LibraryPage() {
   };
 
   const refreshReselectedFolder = (folder: LibraryFolder) => {
-    setPickerMode({ refreshFolderId: folder.id });
+    pickerMode.current = { refreshFolderId: folder.id };
     if (directoryInput.current) {
       directoryInput.current.value = '';
       directoryInput.current.setAttribute('webkitdirectory', '');
       directoryInput.current.setAttribute('directory', '');
+      (directoryInput.current as HTMLInputElement & { webkitdirectory?: boolean }).webkitdirectory = true;
       directoryInput.current.click();
     }
   };
@@ -590,11 +644,6 @@ export function LibraryPage() {
     }).catch(() => undefined);
   };
 
-  const toggleTrack = async (track: LibraryTrack) => {
-    await setTrackFavourite(track.id, !track.isFavourite);
-    await refreshView();
-  };
-
   const toggleAlbum = async (album: LibraryAlbum) => {
     await setAlbumFavourite(album.id, !album.isFavourite);
     await refreshView();
@@ -603,12 +652,6 @@ export function LibraryPage() {
   const toggleArtist = async (artist: LibraryArtist) => {
     await setArtistFavourite(artist.id, !artist.isFavourite);
     await refreshView();
-  };
-
-  const excludeOneTrack = async (track: LibraryTrack) => {
-    await excludeTrack(track.id, true);
-    await refreshView();
-    setNotice('Track excluded from the visible library. The source file was not deleted.');
   };
 
   const restoreTrack = async (id: string) => {
@@ -661,6 +704,77 @@ export function LibraryPage() {
     }
   };
 
+  const selectedTracks = useMemo(
+    () => visibleTracks.filter((track) => selectedTrackIds.includes(track.id)),
+    [visibleTracks, selectedTrackIds],
+  );
+  const selectionActive = selectedTracks.length > 0;
+  const allSelectedFavourited = selectionActive && selectedTracks.every((track) => track.isFavourite);
+
+  const startSelection = (track: LibraryTrack) => {
+    setSelectedTrackIds((prev) => (prev.includes(track.id) ? prev : [...prev, track.id]));
+  };
+
+  const toggleSelection = (track: LibraryTrack) => {
+    setSelectedTrackIds((prev) => (
+      prev.includes(track.id) ? prev.filter((id) => id !== track.id) : [...prev, track.id]
+    ));
+  };
+
+  const clearSelection = () => {
+    setSelectedTrackIds([]);
+    setPlaylistPickerOpen(false);
+  };
+
+  const handleSelectedPlayNext = async () => {
+    for (let index = selectedTracks.length - 1; index >= 0; index -= 1) {
+      const item = selectedTracks[index];
+      if (item) await playback.service.playNext(item);
+    }
+    setNotice(
+      selectedTracks.length === 1
+        ? 'Playing next: ' + selectedTracks[0]!.title
+        : `Queued ${selectedTracks.length} songs to play next.`,
+    );
+    clearSelection();
+  };
+
+  const handleSelectedAddToQueue = async () => {
+    for (const item of selectedTracks) {
+      await playback.service.addToQueue(item);
+    }
+    setNotice(
+      selectedTracks.length === 1
+        ? 'Added to queue: ' + selectedTracks[0]!.title
+        : `Added ${selectedTracks.length} songs to queue.`,
+    );
+    clearSelection();
+  };
+
+  const handleSelectedToggleFavourite = async () => {
+    const targetState = !allSelectedFavourited;
+    for (const item of selectedTracks) {
+      if (item.isFavourite !== targetState) {
+        await setTrackFavourite(item.id, targetState);
+      }
+    }
+    await refreshView();
+    clearSelection();
+  };
+
+  const handleSelectedExclude = async () => {
+    for (const item of selectedTracks) {
+      await excludeTrack(item.id, true);
+    }
+    await refreshView();
+    setNotice(
+      selectedTracks.length === 1
+        ? 'Track excluded from the visible library. The source file was not deleted.'
+        : `${selectedTracks.length} tracks excluded from the visible library. Source files were not deleted.`,
+    );
+    clearSelection();
+  };
+
   const renderTrack = (
     track: LibraryTrack,
     context: LibraryTrack[] = visibleTracks,
@@ -670,10 +784,13 @@ export function LibraryPage() {
       key={track.id}
       track={track}
       isCurrent={track.id === playback.state.currentTrackId}
+      isSelected={selectedTrackIds.includes(track.id)}
+      selectionActive={selectionActive}
       swipeToPlayNext={swipeToPlayNext}
       onPlay={(chosen) => playTracks(context, chosen.id)}
       onPlayNext={queuePlayNext}
-      onOpenMenu={setActionTrack}
+      onLongPressSelect={startSelection}
+      onToggleSelect={toggleSelection}
     />
   );
 
@@ -890,7 +1007,7 @@ export function LibraryPage() {
           {snapshot?.folders.length ? snapshot.folders.map((folder) => (
             <div className="library-folder-row" key={folder.id}>
               <Folder size={17} />
-              <div><strong>{folder.name}</strong><span>{folder.accessMode === 'handle' ? 'Saved folder access' : 'Reselect folder to refresh'}{folder.excluded ? ' · Excluded' : ''}</span></div>
+              <div><strong>{folder.name}</strong><span>{folder.accessMode === 'handle' || folder.accessMode === 'android' ? 'Saved folder access' : 'Reselect folder to refresh'}{folder.excluded ? ' · Excluded' : ''}</span></div>
               <button type="button" onClick={() => void toggleFolder(folder)}>{folder.excluded ? 'Include' : 'Exclude'}</button>
               {folder.accessMode === 'reselect' ? <button type="button" onClick={() => refreshReselectedFolder(folder)}>Reselect</button> : null}
               <button className="library-remove-source" type="button" aria-label={'Remove ' + folder.name} onClick={() => void deleteFolderSource(folder)}><X size={15} /></button>
@@ -933,9 +1050,6 @@ export function LibraryPage() {
           <h1 aria-label="Bring your collection in.">Bring your<br /><em>collection</em> in.</h1>
           <p>Choose a music folder or import audio files. Your music stays in this browser on this device—nothing is uploaded.</p>
           <div className="library-setup__actions">
-            {isNativeAndroid() ? (
-              <button type="button" onClick={() => void refreshLibrary()}><RefreshCw size={17} /> SCAN DEVICE MUSIC</button>
-            ) : null}
             <button type="button" onClick={() => void addFolder()}><FolderPlus size={17} /> SELECT MUSIC FOLDER</button>
             <button type="button" onClick={() => void importFiles()}><FileAudio size={17} /> IMPORT AUDIO FILES</button>
           </div>
@@ -1174,28 +1288,86 @@ export function LibraryPage() {
         />
       ) : null}
 
-      {actionTrack ? (
-        <TrackActionSheet
-          track={actionTrack}
+      {selectionActive ? (typeof document !== 'undefined' ? createPortal(
+        <header className="library-selection-bar" role="toolbar" aria-label="Selected songs actions">
+          <button
+            type="button"
+            className="library-selection-bar__close"
+            aria-label="Clear selection"
+            onClick={clearSelection}
+          >
+            <X size={18} />
+          </button>
+          <span className="library-selection-bar__count">
+            {selectedTracks.length} selected
+          </span>
+          <div className="library-selection-bar__actions">
+            <button
+              type="button"
+              aria-label="Play next"
+              title="Play next"
+              onClick={() => void handleSelectedPlayNext()}
+            >
+              <ListPlus size={17} />
+            </button>
+            <button
+              type="button"
+              aria-label="Add to queue"
+              title="Add to queue"
+              onClick={() => void handleSelectedAddToQueue()}
+            >
+              <ListMusic size={17} />
+            </button>
+            <button
+              type="button"
+              className={allSelectedFavourited ? 'is-favourite' : ''}
+              aria-label={allSelectedFavourited ? 'Remove song from favourites' : 'Add song to favourites'}
+              title={allSelectedFavourited ? 'Remove from favourites' : 'Add to favourites'}
+              onClick={() => void handleSelectedToggleFavourite()}
+            >
+              <Heart size={17} fill={allSelectedFavourited ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              type="button"
+              aria-label="Add to playlist"
+              title="Add to playlist"
+              onClick={() => setPlaylistPickerOpen(true)}
+            >
+              <Plus size={17} />
+            </button>
+            <button
+              type="button"
+              className="is-danger"
+              aria-label="Exclude from library"
+              title="Exclude from library"
+              onClick={() => void handleSelectedExclude()}
+            >
+              <FolderMinus size={17} />
+            </button>
+          </div>
+        </header>,
+        document.body,
+      ) : null) : null}
+
+      {playlistPickerOpen && selectionActive ? (
+        <PlaylistPickerSheet
+          selectedCount={selectedTracks.length}
           playlists={playlists}
-          onClose={() => setActionTrack(null)}
-          onPlayNext={async () => { queuePlayNext(actionTrack); }}
-          onAddToQueue={async () => {
-            await playback.service.addToQueue(actionTrack);
-            setNotice('Added to queue: ' + actionTrack.title);
-          }}
-          onToggleFavourite={async () => { await toggleTrack(actionTrack); }}
+          onClose={() => setPlaylistPickerOpen(false)}
           onAddToPlaylist={async (playlistId) => {
-            await addTrackToPlaylist(playlistId, actionTrack.id);
+            for (const item of selectedTracks) {
+              await addTrackToPlaylist(playlistId, item.id);
+            }
             await refreshView();
             setNotice('Added to playlist.');
+            clearSelection();
           }}
-          onCreatePlaylistWithTrack={async (name) => {
-            await createPlaylist(name, [actionTrack.id]);
+          onCreatePlaylistWithTracks={async (name) => {
+            await createPlaylist(name, selectedTracks.map((item) => item.id));
             await refreshView();
-            setNotice('Created "' + name + '" and added track.');
+            setNotice('Created "' + name + '" and added songs.');
+            clearSelection();
           }}
-          onExclude={async () => { await excludeOneTrack(actionTrack); }}
         />
       ) : null}
     </div>

@@ -85,11 +85,14 @@ describe('LibraryPage', () => {
     expect(screen.queryByRole('button', { name: 'Add song to favourites' })).not.toBeInTheDocument();
     expect(container.querySelector('.library-track[data-swipe-song-row="true"]')).toBeInTheDocument();
 
-    // Long-press / context menu opens Track Action Sheet to favourite
+    // Long-press / context menu lights up the song row and shows the top action bar
     const songRow = screen.getByRole('button', { name: 'Play Midnight Signal' });
     fireEvent.contextMenu(songRow);
-    const favAction = await screen.findByRole('button', { name: 'Add song to favourites' });
+    expect(container.querySelector('.library-track.is-selected')).toBeInTheDocument();
+    expect(await screen.findByRole('toolbar', { name: 'Selected songs actions' })).toBeInTheDocument();
+    const favAction = screen.getByRole('button', { name: 'Add song to favourites' });
     fireEvent.click(favAction);
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Selected songs actions' })).not.toBeInTheDocument());
 
     // Check Albums sheet & Artist view do NOT expose song swipe-to-Play-Next rows
     fireEvent.click(screen.getByRole('button', { name: 'Go to Albums section' }));
@@ -97,9 +100,11 @@ describe('LibraryPage', () => {
     expect(screen.getByText('Night Studies')).toBeInTheDocument();
     expect(container.querySelector('[data-swipe-song-row="true"]')).toBeNull();
 
-    // Clicking the album card opens the Album Detail sheet
+    // Clicking the album card opens the floating centered Album Detail sheet
     fireEvent.click(screen.getByText('Night Studies'));
-    expect(await screen.findByRole('dialog', { name: 'Night Studies' })).toBeInTheDocument();
+    const albumDialog = await screen.findByRole('dialog', { name: 'Night Studies' });
+    expect(albumDialog).toHaveClass('library-sheet--floating');
+    expect(albumDialog.parentElement).toHaveClass('library-sheet-backdrop--centered');
     expect(container.querySelector('[data-swipe-song-row="true"]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
@@ -123,5 +128,40 @@ describe('LibraryPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add songs/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Midnight Signal/i }));
     await waitFor(() => expect(screen.getByText('Added')).toBeInTheDocument());
+  });
+
+  it('auto-scans a selected folder via the fallback directory input without scanning on launch', async () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/library?type=songs']}>
+        <PlaybackProvider><LibraryPage /></PlaybackProvider>
+      </MemoryRouter>,
+    );
+
+    const selectBtn = await screen.findByRole('button', { name: /SELECT MUSIC FOLDER/i });
+    fireEvent.click(selectBtn);
+
+    const dirInput = await waitFor(() => {
+      const el = container.querySelector('input[webkitdirectory]') as HTMLInputElement | null;
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    const dataSize = 4410 * 2;
+    const bytes = new Uint8Array(44 + dataSize);
+    const view = new DataView(bytes.buffer);
+    const write = (offset: number, text: string) => {
+      for (let index = 0; index < text.length; index += 1) bytes[offset + index] = text.charCodeAt(index);
+    };
+    write(0, 'RIFF'); view.setUint32(4, 36 + dataSize, true); write(8, 'WAVE'); write(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, 44100, true); view.setUint32(28, 88200, true); view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true); write(36, 'data'); view.setUint32(40, dataSize, true);
+
+    const wavFile = new File([bytes], 'folder-song.wav', { type: 'audio/wav' }) as File & { webkitRelativePath: string };
+    Object.defineProperty(wavFile, 'webkitRelativePath', { value: 'MyMusic/folder-song.wav' });
+
+    fireEvent.change(dirInput!, { target: { files: [wavFile] } });
+
+    expect(await screen.findByText('folder-song')).toBeInTheDocument();
   });
 });

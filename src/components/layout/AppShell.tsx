@@ -218,7 +218,7 @@ export function AppShell() {
           </button>
           <Link className="app-header__brand" to="/" onClick={() => setPanel(null)}>
             <span className="app-header__mark" aria-hidden="true"><AudioLines size={16} strokeWidth={1.7} /></span>
-            <span>LOCAL AUDIO</span>
+            <span>SONORA MUSIC PLAYER</span>
           </Link>
           <div className="app-header__actions">
             <Link className="app-header__action" to="/library?sources=1" aria-label="Manage music sources" onClick={() => setPanel(null)}>

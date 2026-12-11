@@ -1,7 +1,7 @@
 import type { Album, Artist, Playlist, Track } from './music';
 
 export type AudioFormat = 'mp3' | 'flac' | 'wav' | 'm4a' | 'aac' | 'ogg';
-export type FolderAccessMode = 'handle' | 'reselect';
+export type FolderAccessMode = 'handle' | 'reselect' | 'android';
 
 export interface LibraryTrack extends Track {
   fingerprint: string;
@@ -38,6 +38,9 @@ export interface LibraryFolder {
   name: string;
   accessMode: FolderAccessMode;
   handle?: FileSystemDirectoryHandle;
+  androidUri?: string;
+  androidRelativePath?: string;
+  androidVolumeId?: string;
   excluded: boolean;
   addedAt: string;
   lastScannedAt?: string;

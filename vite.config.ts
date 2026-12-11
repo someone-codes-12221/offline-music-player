@@ -9,8 +9,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'Offline Music Player',
-        short_name: 'Player',
+        name: 'Sonora Music Player',
+        short_name: 'Sonora',
         description: 'A private, local-first music player for music stored on your device.',
         theme_color: '#090b0b',
         background_color: '#090b0b',

@@ -1,8 +1,8 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { LibraryTrack, ScanStats, StoredAudioSource } from '../../types/library';
+import type { LibraryFolder, LibraryTrack, ScanStats, StoredAudioSource } from '../../types/library';
 import { getAudioFormat } from '../../services/library/audioFormats';
 import {
-  getPreferences, getTrackRecord, rebuildCollections, saveArtwork, saveTrackAndSource,
+  getPreferences, getTrackRecord, rebuildCollections, saveArtwork, saveTrackAndSource, updateFolderScan,
 } from '../../services/library/database';
 
 interface NativeAudioRow {
@@ -25,10 +25,26 @@ interface NativeAudioRow {
   albumId?: number;
 }
 
+interface PickFolderResult {
+  cancelled?: boolean;
+  uri?: string;
+  name?: string;
+  relativePath?: string;
+  volumeId?: string;
+}
+
+export interface PickedAndroidFolder {
+  uri: string;
+  name: string;
+  relativePath: string;
+  volumeId: string;
+}
+
 interface LocalAudioPluginInterface {
   checkAudioPermission(): Promise<{ status: 'granted' | 'denied' }>;
   requestAudioPermission(): Promise<{ status: 'granted' | 'denied' }>;
-  scanDeviceAudio(): Promise<{ tracks: NativeAudioRow[] }>;
+  pickMusicFolder(): Promise<PickFolderResult>;
+  scanDeviceAudio(options?: { relativePath?: string; volumeId?: string }): Promise<{ tracks: NativeAudioRow[] }>;
   getAlbumArtwork(options: { albumId?: number; contentUri?: string }): Promise<{ base64?: string; mimeType?: string }>;
 }
 
@@ -51,8 +67,20 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
+export async function pickAndroidMusicFolder(): Promise<PickedAndroidFolder | null> {
+  const result = await LocalAudio.pickMusicFolder();
+  if (result.cancelled || !result.uri) return null;
+  return {
+    uri: result.uri,
+    name: result.name || 'Music Folder',
+    relativePath: result.relativePath ?? '',
+    volumeId: result.volumeId || 'primary',
+  };
+}
+
 export async function scanAndroidMediaLibrary(
   onProgress?: (stats: ScanStats) => void,
+  folder?: Pick<LibraryFolder, 'id' | 'androidRelativePath' | 'androidVolumeId' | 'name'>,
 ): Promise<ScanStats> {
   const stats: ScanStats = {
     discovered: 0,
@@ -74,11 +102,18 @@ export async function scanAndroidMediaLibrary(
     throw new Error('Audio permission was denied. Allow Music & Audio access in Android Settings.');
   }
 
-  stats.currentFile = 'Scanning device audio…';
+  stats.currentFile = folder ? `Scanning ${folder.name}…` : 'Scanning device audio…';
   onProgress?.({ ...stats });
 
+  const scanOptions = folder
+    ? {
+        relativePath: folder.androidRelativePath ?? '',
+        volumeId: folder.androidVolumeId ?? 'primary',
+      }
+    : undefined;
+
   const [{ tracks: rawTracks }, preferences] = await Promise.all([
-    LocalAudio.scanDeviceAudio(),
+    LocalAudio.scanDeviceAudio(scanOptions),
     getPreferences(),
   ]);
 
@@ -147,6 +182,7 @@ export async function scanAndroidMediaLibrary(
         artworkUri: undefined,
         fingerprint: row.id,
         sourceKey: 'android:' + row.id,
+        folderId: folder?.id ?? existing?.folderId,
         fileName,
         artist: row.artist && row.artist !== '<unknown>' ? row.artist.trim() : 'Unknown Artist',
         album: row.album && row.album !== '<unknown>' ? row.album.trim() : 'Unknown Album',
@@ -163,6 +199,7 @@ export async function scanAndroidMediaLibrary(
         id: row.id,
         kind: 'native',
         nativeUrl: playableUrl,
+        folderId: folder?.id,
         relativePath: row.filePath || fileName,
         sourceKey: 'android:' + row.id,
         fileName,
@@ -185,7 +222,57 @@ export async function scanAndroidMediaLibrary(
   }
 
   await rebuildCollections();
+  if (folder) {
+    await updateFolderScan(folder.id, new Date().toISOString());
+  }
   stats.currentFile = '';
   onProgress?.({ ...stats });
   return stats;
+}
+
+export async function scanAndroidFolders(
+  folders: LibraryFolder[],
+  onProgress?: (stats: ScanStats) => void,
+): Promise<ScanStats> {
+  const activeFolders = folders.filter((folder) => !folder.excluded && folder.accessMode === 'android');
+  const combined: ScanStats = {
+    discovered: 0,
+    processed: 0,
+    imported: 0,
+    updated: 0,
+    skipped: 0,
+    failed: 0,
+    currentFile: '',
+    errors: [],
+  };
+  for (const folder of activeFolders) {
+    try {
+      const result = await scanAndroidMediaLibrary((partial) => {
+        onProgress?.({
+          discovered: combined.discovered + partial.discovered,
+          processed: combined.processed + partial.processed,
+          imported: combined.imported + partial.imported,
+          updated: combined.updated + partial.updated,
+          skipped: combined.skipped + partial.skipped,
+          failed: combined.failed + partial.failed,
+          currentFile: partial.currentFile,
+          errors: [...combined.errors, ...partial.errors].slice(-8),
+        });
+      }, folder);
+      combined.discovered += result.discovered;
+      combined.processed += result.processed;
+      combined.imported += result.imported;
+      combined.updated += result.updated;
+      combined.skipped += result.skipped;
+      combined.failed += result.failed;
+      combined.errors.push(...result.errors);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Folder scan failed';
+      combined.failed += 1;
+      combined.errors.push(`${folder.name}: ${message}`);
+      await updateFolderScan(folder.id, new Date().toISOString(), message);
+    }
+  }
+  onProgress?.({ ...combined, currentFile: '', errors: combined.errors.slice(-8) });
+  return combined;
 }
